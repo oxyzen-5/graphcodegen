@@ -1,0 +1,66 @@
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from graphgen.llm import FakeLLM
+from graphgen.server import create_app
+from graphgen.store import Workspace
+
+
+def client(tmp_path: Path) -> TestClient:
+    return TestClient(create_app(Workspace(tmp_path / "home"), FakeLLM(), background=False))
+
+
+def test_full_loop_over_http(tmp_path: Path):
+    c = client(tmp_path)
+    res = c.post("/api/projects", json={"name": "Shop", "description": "sells things"})
+    assert res.status_code == 201
+    slug = res.json()["slug"]
+    assert res.json()["job"]["status"] == "done"
+
+    g = c.get(f"/api/projects/{slug}").json()
+    by_id = {n["id"]: n for n in g["nodes"]}
+    assert by_id["app"]["pending_below"] == 4
+    assert by_id["app.items"]["status"] == "draft"
+
+    r = c.patch(f"/api/projects/{slug}/nodes/app.items.create_item", json={"spec": "POST /items, name required"})
+    assert r.json()["status"] == "draft"
+
+    added = c.post(f"/api/projects/{slug}/nodes", json={"parent": "app.items", "title": "Delete item"}).json()
+    assert added["id"] == "app.items.delete_item"
+
+    run = c.post(f"/api/projects/{slug}/nodes/app.items/generate").json()
+    assert run["status"] == "review"
+    assert c.post(f"/api/projects/{slug}/nodes/app.storage/generate").status_code == 409
+    assert c.get(f"/api/projects/{slug}").json()["active_run"]["id"] == run["id"]
+
+    done = c.post(f"/api/projects/{slug}/runs/{run['id']}/accept").json()
+    assert done["status"] == "accepted"
+    assert c.post(f"/api/projects/{slug}/runs/{run['id']}/accept").status_code == 409
+
+    g = c.get(f"/api/projects/{slug}").json()
+    by_id = {n["id"]: n for n in g["nodes"]}
+    assert by_id["app.items.delete_item"]["status"] == "generated"
+    assert by_id["app"]["pending_below"] == 1  # app.storage still draft
+    assert g["active_run"] is None
+
+    r = c.patch(f"/api/projects/{slug}/nodes/app.items", json={"title": "Products"})
+    assert r.json()["status"] == "stale"
+
+    assert c.delete(f"/api/projects/{slug}/nodes/app").status_code == 400
+    assert c.delete(f"/api/projects/{slug}/nodes/app.storage").json()["removed"] == ["app.storage"]
+
+
+def test_expand_and_404s(tmp_path: Path):
+    c = client(tmp_path)
+    slug = c.post("/api/projects", json={"name": "A", "description": "b"}).json()["slug"]
+    job = c.post(f"/api/projects/{slug}/nodes/app.items.list_items/expand").json()["job"]
+    assert job["status"] == "done"
+    g = c.get(f"/api/projects/{slug}").json()
+    assert any(n["id"] == "app.items.list_items.validate" for n in g["nodes"])
+
+    assert c.get("/api/projects/nope").status_code == 404
+    assert c.get("/api/projects/..").status_code == 404
+    assert c.patch(f"/api/projects/{slug}/nodes/missing", json={"spec": "x"}).status_code == 404
+    assert c.get("/").status_code == 200
+    assert c.get("/static/app.js").status_code == 200

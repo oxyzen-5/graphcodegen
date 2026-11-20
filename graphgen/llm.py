@@ -1,0 +1,210 @@
+"""LLM backends. The real one drives Claude Code headless (`claude -p`), so it uses the
+user's existing Claude Code login; no API key handling lives in graphgen.
+
+Two operations:
+- ``structured``: one prompt in, schema-validated JSON out, no tools (planning).
+- ``agent``: Claude Code edits files inside ``cwd`` with file tools only (no shell),
+  streaming progress events, and returns schema-validated JSON (generation).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+from typing import Callable, Protocol
+
+ProgressFn = Callable[[str], None]
+
+# File tools only: generation may read and write inside its worktree but never run commands.
+AGENT_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+class LLM(Protocol):
+    def structured(self, prompt: str, schema: dict, *, system: str | None = None) -> dict: ...
+
+    def agent(
+        self, prompt: str, *, cwd: Path, schema: dict, system: str | None = None, on_event: ProgressFn | None = None
+    ) -> dict: ...
+
+
+class ClaudeCodeLLM:
+    def __init__(self, binary: str | None = None, model: str | None = None, timeout: float = 1800):
+        self.binary = binary or os.environ.get("GRAPHGEN_CLAUDE_BIN") or shutil.which("claude") or "claude"
+        self.model = model or os.environ.get("GRAPHGEN_MODEL") or None
+        self.timeout = timeout
+
+    def _base_cmd(self, schema: dict, system: str | None) -> list[str]:
+        cmd = [self.binary, "-p", "--no-session-persistence", "--json-schema", json.dumps(schema)]
+        if self.model:
+            cmd += ["--model", self.model]
+        if system:
+            cmd += ["--append-system-prompt", system]
+        return cmd
+
+    @staticmethod
+    def _extract(final: dict) -> dict:
+        if final.get("is_error") or final.get("subtype") not in (None, "success"):
+            raise LLMError(f"Claude Code run failed: {final.get('result') or final.get('subtype')}")
+        out = final.get("structured_output")
+        if isinstance(out, dict):
+            return out
+        try:
+            parsed = json.loads(final.get("result") or "")
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise LLMError("Claude Code returned no structured output") from exc
+        if not isinstance(parsed, dict):
+            raise LLMError("Claude Code returned non-object output")
+        return parsed
+
+    def structured(self, prompt: str, schema: dict, *, system: str | None = None) -> dict:
+        cmd = self._base_cmd(schema, system) + ["--output-format", "json", "--tools", ""]
+        try:
+            proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=self.timeout)
+        except FileNotFoundError as exc:
+            raise LLMError(f"Claude Code CLI not found ({self.binary}); install it or set GRAPHGEN_CLAUDE_BIN") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise LLMError(f"Claude Code timed out after {self.timeout:.0f}s") from exc
+        try:
+            final = json.loads(proc.stdout)
+        except json.JSONDecodeError as exc:
+            raise LLMError(f"Claude Code exited {proc.returncode}: {(proc.stderr or proc.stdout).strip()[:500]}") from exc
+        return self._extract(final)
+
+    def agent(
+        self, prompt: str, *, cwd: Path, schema: dict, system: str | None = None, on_event: ProgressFn | None = None
+    ) -> dict:
+        tools = ",".join(AGENT_TOOLS)
+        cmd = self._base_cmd(schema, system) + [
+            "--output-format", "stream-json", "--verbose",
+            "--tools", tools, "--allowedTools", tools,
+            "--permission-mode", "acceptEdits",
+        ]  # fmt: skip
+        emit = on_event or (lambda _msg: None)
+        try:
+            proc = subprocess.Popen(
+                cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+            )
+        except FileNotFoundError as exc:
+            raise LLMError(f"Claude Code CLI not found ({self.binary}); install it or set GRAPHGEN_CLAUDE_BIN") from exc
+
+        timer = threading.Timer(self.timeout, proc.kill)
+        timer.start()
+        final: dict | None = None
+        try:
+            assert proc.stdin and proc.stdout
+            proc.stdin.write(prompt)
+            proc.stdin.close()
+            for line in proc.stdout:
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if event.get("type") == "result":
+                    final = event
+                elif event.get("type") == "assistant":
+                    for block in event.get("message", {}).get("content", []):
+                        msg = describe_block(block, cwd)
+                        if msg:
+                            emit(msg)
+            proc.wait()
+        finally:
+            timer.cancel()
+        if final is None:
+            err = proc.stderr.read() if proc.stderr else ""
+            raise LLMError(f"Claude Code exited {proc.returncode} without a result: {err.strip()[:500]}")
+        return self._extract(final)
+
+
+def describe_block(block: dict, cwd: Path) -> str | None:
+    """One-line progress text for a streamed assistant content block."""
+    if block.get("type") == "tool_use":
+        inp = block.get("input") or {}
+        target = inp.get("file_path") or inp.get("path") or inp.get("pattern") or ""
+        if target:
+            try:
+                target = str(Path(target).resolve().relative_to(cwd.resolve()))
+            except ValueError:
+                pass
+        if block.get("name") == "StructuredOutput":
+            return "Reporting results"
+        return f"{block.get('name')} {target}".strip()
+    if block.get("type") == "text":
+        text = " ".join((block.get("text") or "").split())
+        return text[:200] or None
+    return None
+
+
+class FakeLLM:
+    """Deterministic stand-in for tests and offline demos (GRAPHGEN_FAKE_LLM=1)."""
+
+    def __init__(self, structured_fn=None, agent_fn=None):
+        self.structured_fn = structured_fn or default_fake_structured
+        self.agent_fn = agent_fn or default_fake_agent
+        self.calls: list[tuple[str, str]] = []
+
+    def structured(self, prompt: str, schema: dict, *, system: str | None = None) -> dict:
+        self.calls.append(("structured", prompt))
+        return self.structured_fn(prompt, schema)
+
+    def agent(
+        self, prompt: str, *, cwd: Path, schema: dict, system: str | None = None, on_event: ProgressFn | None = None
+    ) -> dict:
+        self.calls.append(("agent", prompt))
+        return self.agent_fn(prompt, cwd, on_event or (lambda _m: None))
+
+
+def default_fake_structured(prompt: str, schema: dict) -> dict:
+    if "children" in schema.get("properties", {}) and "nodes" not in schema.get("properties", {}):
+        return {
+            "children": [
+                {"key": "validate", "title": "Validate input", "spec": "Check the request fields.", "uses": []},
+                {"key": "store", "title": "Store record", "spec": "Persist the record.", "uses": ["validate"]},
+            ]
+        }
+    return {
+        "app_spec": "A small demo app planned offline.",
+        "nodes": [
+            {
+                "key": "items",
+                "title": "Items",
+                "spec": "CRUD API for items with a name and a done flag.",
+                "uses": ["storage"],
+                "children": [
+                    {"key": "create_item", "title": "Create item", "spec": "POST /items creates an item.", "uses": []},
+                    {"key": "list_items", "title": "List items", "spec": "GET /items lists items.", "uses": []},
+                ],
+            },
+            {
+                "key": "storage",
+                "title": "Storage",
+                "spec": "In-memory storage for items.",
+                "uses": [],
+                "children": [],
+            },
+        ],
+    }
+
+
+def default_fake_agent(prompt: str, cwd: Path, emit: ProgressFn) -> dict:
+    """Writes one file per scope node listed in the prompt's SCOPE_IDS line."""
+    ids: list[str] = []
+    for line in prompt.splitlines():
+        if line.startswith("SCOPE_IDS:"):
+            ids = [x.strip() for x in line.split(":", 1)[1].split(",") if x.strip()]
+    nodes = []
+    for nid in ids:
+        rel = "app/" + nid.replace(".", "/") + ".py"
+        path = cwd / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"# graphgen-node: {nid}\n\n\ndef run() -> str:\n    return {nid!r}\n", encoding="utf-8")
+        emit(f"Write {rel}")
+        nodes.append({"id": nid, "files": [rel], "contract": f"run() -> str  # {nid}"})
+    return {"nodes": nodes, "summary": f"Fake generation of {len(ids)} node(s)."}

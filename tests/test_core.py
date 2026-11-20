@@ -1,0 +1,129 @@
+from pathlib import Path
+
+import pytest
+
+from graphgen.generator import ActiveRunError, Generator, build_prompt
+from graphgen.llm import FakeLLM
+from graphgen.models import Graph, Node, ProjectMeta
+from graphgen.planner import expand_node, plan_app
+from graphgen.store import Workspace, git
+
+
+@pytest.fixture
+def ws(tmp_path: Path) -> Workspace:
+    return Workspace(tmp_path / "home")
+
+
+def make_graph() -> Graph:
+    g = Graph(project=ProjectMeta(slug="t", name="T", description="d"), nodes=[Node(id="app", title="T", spec="d")])
+    tasks = g.add_child("app", "Tasks", "Task API")
+    g.add_child(tasks.id, "Create task", "POST /tasks")
+    return g
+
+
+def test_status_transitions():
+    n = Node(id="x", title="X", spec="one")
+    assert n.status() == "draft"
+    n.generated_from = n.spec_hash()
+    assert n.status() == "generated"
+    n.spec = "two"
+    assert n.status() == "stale"
+    n.failed = True
+    assert n.status() == "failed"
+
+
+def test_ids_subtree_and_remove():
+    g = make_graph()
+    assert [n.id for n in g.subtree("app")] == ["app", "app.tasks", "app.tasks.create_task"]
+    dup = g.add_child("app", "Tasks", "again")
+    assert dup.id == "app.tasks_2"
+    assert [a.id for a in g.ancestors("app.tasks.create_task")] == ["app", "app.tasks"]
+    removed = g.remove_subtree("app.tasks")
+    assert removed == ["app.tasks", "app.tasks.create_task"]
+    with pytest.raises(ValueError):
+        g.remove_subtree("app")
+
+
+def test_plan_and_expand(ws: Workspace):
+    project = ws.create_project("Demo App", "items app")
+    assert project.slug == "demo_app"
+    assert git(project.app_dir, "rev-parse", "--abbrev-ref", "HEAD").strip() == "main"
+
+    graph = plan_app(project, FakeLLM())
+    ids = [n.id for n in graph.nodes]
+    assert "app.items.create_item" in ids and "app.storage" in ids
+    assert graph.get("app.items").links[0].to == "app.storage"
+    assert graph.get("app.items").planned and not graph.get("app.items.create_item").planned
+
+    graph = expand_node(project, "app.items.create_item", FakeLLM())
+    kids = graph.get("app.items.create_item").children
+    assert kids == ["app.items.create_item.validate", "app.items.create_item.store"]
+    assert graph.get(kids[1]).links[0].to == kids[0]
+
+
+def test_generate_accept_then_edit_marks_stale(ws: Workspace):
+    project = ws.create_project("Demo", "items app")
+    plan_app(project, FakeLLM())
+    gen = Generator(FakeLLM())
+
+    run = gen.start(project, "app.items", background=False)
+    run = gen.get_run(project, run.id)
+    assert run.status == "review", run.error
+    assert "app/app/items/create_item.py" in run.files
+    assert "+# graphgen-node: app.items.create_item" in run.diff
+    # Nothing lands in main before acceptance.
+    assert not (project.app_dir / "app/app/items.py").exists()
+
+    with pytest.raises(ActiveRunError):
+        gen.start(project, "app.storage", background=False)
+
+    gen.accept(project, run.id)
+    assert (project.app_dir / "app/app/items.py").exists()
+    assert not (project.staging_dir / run.id).exists()
+    graph = project.load()
+    assert graph.get("app.items").status() == "generated"
+    assert graph.get("app.items.list_items").owns == ["app/app/items/list_items.py"]
+    assert graph.get("app.storage").status() == "draft"
+
+    # Editing a node's text marks it stale; the next prompt says so.
+    graph.get("app.items.list_items").spec = "GET /items lists items, newest first."
+    project.save(graph)
+    assert project.load().get("app.items.list_items").status() == "stale"
+    run2 = gen.start(project, "app.items.list_items", background=False)
+    prompt = gen.llm.calls[-1][1]
+    assert "SCOPE_IDS: app.items.list_items" in prompt and "'stale'" in prompt
+    gen.reject(project, run2.id)
+    assert project.load().get("app.items.list_items").status() == "stale"
+    assert "gen/" not in git(project.app_dir, "branch")
+
+
+def test_failed_generation_marks_node(ws: Workspace):
+    project = ws.create_project("Demo", "items app")
+    plan_app(project, FakeLLM())
+
+    def boom(prompt, cwd, emit):
+        raise RuntimeError("model unavailable")
+
+    gen = Generator(FakeLLM(agent_fn=boom))
+    run = gen.start(project, "app.storage", background=False)
+    run = gen.get_run(project, run.id)
+    assert run.status == "failed" and "model unavailable" in run.error
+    assert project.load().get("app.storage").status() == "failed"
+    assert gen.active_run(project) is None
+
+
+def test_build_prompt_lists_external_contracts():
+    g = make_graph()
+    storage = g.add_child("app", "Storage", "SQLite storage")
+    storage.contract = "get_session() -> Session"
+    storage.owns = ["app/core/db.py"]
+    from graphgen.models import Link
+
+    g.get("app.tasks").links.append(Link(to=storage.id))
+    from graphgen.generator import Run
+
+    run = Run(id="r", node_id="app.tasks", scope=["app.tasks", "app.tasks.create_task"], spec_hashes={})
+    prompt = build_prompt(g, run)
+    assert "get_session() -> Session" in prompt
+    assert "app/core/db.py -> app.storage" in prompt
+    assert "SCOPE_IDS: app.tasks, app.tasks.create_task" in prompt

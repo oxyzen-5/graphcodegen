@@ -1,0 +1,461 @@
+"use strict";
+
+// graphgen UI: no build step, no framework. All user text goes through textContent / value.
+
+const state = {
+  slug: null,
+  nodeId: null,
+  graph: null,
+  byId: {},
+  runPoll: null,
+};
+
+// ---------- helpers ----------
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") node.className = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else if (k === "value") node.value = v;
+    else node.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return node;
+}
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = res.status === 204 ? null : await res.json().catch(() => null);
+  if (!res.ok) {
+    const detail = data && data.detail;
+    throw new Error(typeof detail === "string" ? detail : `${res.status} ${res.statusText}`);
+  }
+  return data;
+}
+
+let toastTimer = null;
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 4000);
+}
+
+function debounce(fn, ms) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitJob(job, label) {
+  showBusy(label);
+  while (true) {
+    const j = await api("GET", `/api/jobs/${job.id}`);
+    if (j.status === "done") return j;
+    if (j.status === "failed") throw new Error(j.error || "job failed");
+    await sleep(1500);
+  }
+}
+
+function showBusy(label) {
+  const main = document.getElementById("main");
+  main.replaceChildren(
+    el("div", { class: "overlay" }, el("div", {}, el("div", { class: "spinner" }), el("p", {}, label),
+      el("p", { class: "muted" }, "Claude Code is working; this usually takes 20 to 90 seconds.")))
+  );
+}
+
+function statusPill(status) {
+  return el("span", { class: `pill ${status}`, title: statusHelp[status] }, status);
+}
+
+const statusHelp = {
+  draft: "No code generated yet",
+  generated: "Code matches this text",
+  stale: "Text changed since the code was generated; Generate to update the code",
+  failed: "Last generation failed",
+};
+
+// ---------- routing ----------
+
+function route() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  if (parts[0] === "p" && parts[1]) {
+    openProject(parts[1], parts[2] || null);
+  } else {
+    renderHome();
+  }
+}
+window.addEventListener("hashchange", route);
+
+function go(slug, nodeId) {
+  location.hash = `#/p/${encodeURIComponent(slug)}/${encodeURIComponent(nodeId)}`;
+}
+
+// ---------- home ----------
+
+async function renderHome() {
+  state.slug = null;
+  stopRunPoll();
+  document.getElementById("runpanel").hidden = true;
+  document.getElementById("crumbs").replaceChildren();
+  const main = document.getElementById("main");
+
+  const name = el("input", { placeholder: "App name, e.g. TaskFlow", maxlength: "80" });
+  const desc = el("textarea", {
+    rows: "4",
+    placeholder: "Describe the app, e.g. A team to-do app with projects, due dates and email reminders.",
+  });
+  const create = el("button", { class: "primary" }, "Create graph");
+  create.addEventListener("click", async () => {
+    if (!name.value.trim() || !desc.value.trim()) return toast("Give the app a name and a description.");
+    create.disabled = true;
+    try {
+      const res = await api("POST", "/api/projects", { name: name.value, description: desc.value });
+      await waitJob(res.job, `Planning ${name.value.trim()}…`);
+      go(res.slug, "app");
+    } catch (err) {
+      toast(`Planning failed: ${err.message}`);
+      create.disabled = false;
+      renderHome();
+    }
+  });
+
+  main.replaceChildren(
+    el("h1", {}, "New app"),
+    el("div", { class: "panel newapp" },
+      el("label", {}, "Name", name),
+      el("label", {}, "What should it do?", desc),
+      el("div", { class: "row" }, create,
+        el("span", { class: "muted" }, "Claude Code plans a first graph of nodes; you edit their text and generate."))),
+    el("h2", {}, "Your apps"),
+    el("div", { class: "projects", id: "projects" }, el("span", { class: "muted" }, "Loading…"))
+  );
+
+  try {
+    const projects = await api("GET", "/api/projects");
+    const list = document.getElementById("projects");
+    if (!list) return;
+    list.replaceChildren(
+      ...(projects.length
+        ? projects.map((p) =>
+            el("a", { href: `#/p/${encodeURIComponent(p.slug)}/app` },
+              el("strong", {}, p.name), el("div", { class: "muted" }, p.description)))
+        : [el("span", { class: "muted" }, "No apps yet.")])
+    );
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+// ---------- project ----------
+
+async function loadGraph(slug) {
+  const g = await api("GET", `/api/projects/${encodeURIComponent(slug)}`);
+  state.graph = g;
+  state.byId = Object.fromEntries(g.nodes.map((n) => [n.id, n]));
+  return g;
+}
+
+async function openProject(slug, nodeId) {
+  state.slug = slug;
+  try {
+    await loadGraph(slug);
+  } catch (err) {
+    toast(err.message);
+    return renderHome();
+  }
+  state.nodeId = nodeId && state.byId[nodeId] ? nodeId : state.graph.root;
+  renderProject();
+  const active = state.graph.active_run;
+  if (active) showRun(active);
+  else document.getElementById("runpanel").hidden = true;
+}
+
+function ancestors(id) {
+  const chain = [];
+  let cur = state.byId[id];
+  while (cur) {
+    chain.unshift(cur);
+    cur = cur.parent ? state.byId[cur.parent] : null;
+  }
+  return chain;
+}
+
+function renderCrumbs() {
+  const crumbs = document.getElementById("crumbs");
+  const chain = ancestors(state.nodeId);
+  const items = [];
+  chain.forEach((n, i) => {
+    if (i) items.push(el("span", { class: "sep" }, "›"));
+    items.push(i === chain.length - 1
+      ? el("span", { class: "here" }, n.title)
+      : el("a", { href: `#/p/${encodeURIComponent(state.slug)}/${encodeURIComponent(n.id)}` }, n.title));
+  });
+  crumbs.replaceChildren(...items);
+}
+
+function renderProject() {
+  const node = state.byId[state.nodeId];
+  renderCrumbs();
+  const main = document.getElementById("main");
+  const children = node.children.map((id) => state.byId[id]).filter(Boolean);
+
+  main.replaceChildren(
+    focusPanel(node),
+    el("h2", {}, children.length ? `Subnodes of ${node.title}` : "Subnodes"),
+    el("div", { class: "grid" },
+      ...children.map(card),
+      el("div", { class: "card add", role: "button", tabindex: "0", onclick: () => addChild(node), onkeydown: (e) => e.key === "Enter" && addChild(node) }, "+ Add subnode"))
+  );
+  if (!children.length) {
+    main.append(el("p", { class: "muted" },
+      node.planned ? "No subnodes. Add one, or generate this node as a single unit." : "Subnodes not planned yet."));
+  }
+}
+
+function focusPanel(node) {
+  const title = el("input", { class: "title", value: node.title, "aria-label": "Node title", maxlength: "120" });
+  const spec = el("textarea", { value: node.spec, "aria-label": `What ${node.title} does`, rows: "5" });
+  const saving = el("div", { class: "saving" });
+  const pill = statusPill(node.status);
+  bindSave(node, title, spec, saving, pill);
+
+  const isRoot = node.id === state.graph.root;
+  const gen = el("button", { class: "primary", onclick: () => generate(node) },
+    isRoot ? "Generate whole app" : `Generate ${node.title} + subnodes`);
+  const plan = !node.planned || !node.children.length
+    ? el("button", { onclick: () => expand(node) }, node.children.length ? "Re-plan subnodes" : "Plan subnodes with Claude")
+    : null;
+  const replan = isRoot ? el("button", { onclick: () => replanApp() }, "Re-plan whole graph") : null;
+  const below = node.pending_below
+    ? el("span", { class: "meta" }, `${node.pending_below} subnode${node.pending_below === 1 ? "" : "s"} not generated or stale`)
+    : null;
+  const owns = node.owns.length ? el("div", { class: "meta" }, `Owns: ${node.owns.join(", ")}`) : null;
+  const contract = node.contract ? el("details", { class: "meta" }, el("summary", {}, "Contract"), el("pre", {}, node.contract)) : null;
+
+  return el("section", { class: "panel focus" },
+    el("div", { class: "row" }, pill, below, el("span", { class: "spacer" }), saving),
+    title, spec,
+    el("div", { class: "row" }, gen, plan, replan),
+    owns, contract);
+}
+
+function card(node) {
+  const title = el("input", { class: "title", value: node.title, "aria-label": "Node title", maxlength: "120" });
+  const spec = el("textarea", { value: node.spec, "aria-label": `What ${node.title} does`, rows: "4" });
+  const saving = el("div", { class: "saving" });
+  const pill = statusPill(node.status);
+  bindSave(node, title, spec, saving, pill);
+
+  const uses = node.links.map((l) => state.byId[l.to]).filter(Boolean);
+  const deeper = node.children.length
+    ? `Open (${node.children.length}) ›`
+    : node.planned ? "Open ›" : "Open › plan subnodes";
+
+  let armed = false;
+  const del = el("button", { class: "danger", title: "Delete this node and its subnodes" }, "Delete");
+  del.addEventListener("click", async () => {
+    if (!armed) {
+      armed = true;
+      del.textContent = "Confirm delete";
+      setTimeout(() => { armed = false; del.textContent = "Delete"; }, 3000);
+      return;
+    }
+    try {
+      await api("DELETE", `/api/projects/${encodeURIComponent(state.slug)}/nodes/${encodeURIComponent(node.id)}`);
+      await loadGraph(state.slug);
+      renderProject();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  return el("div", { class: `card st-${node.status}` },
+    el("div", { class: "row" }, pill,
+      node.pending_below ? el("span", { class: "meta" }, `${node.pending_below} below`) : null,
+      el("span", { class: "spacer" }), saving),
+    title, spec,
+    uses.length ? el("div", { class: "chips" }, "uses:", ...uses.map((u) => el("span", { class: "chip" }, u.title))) : null,
+    el("div", { class: "actions" },
+      el("button", { onclick: () => go(state.slug, node.id) }, deeper),
+      el("button", { onclick: () => generate(node) }, "Generate"),
+      del));
+}
+
+function bindSave(node, titleInput, specInput, savingEl, pillEl) {
+  const save = debounce(async () => {
+    const body = {};
+    if (titleInput.value.trim() && titleInput.value !== node.title) body.title = titleInput.value;
+    if (specInput.value !== node.spec) body.spec = specInput.value;
+    if (!Object.keys(body).length) return;
+    savingEl.textContent = "Saving…";
+    try {
+      const res = await api("PATCH", `/api/projects/${encodeURIComponent(state.slug)}/nodes/${encodeURIComponent(node.id)}`, body);
+      if (body.title) node.title = body.title.trim();
+      if (body.spec !== undefined) node.spec = body.spec;
+      node.status = res.status;
+      pillEl.replaceWith((pillEl = statusPill(res.status)));
+      savingEl.textContent = "Saved";
+      if (node.id === state.nodeId) renderCrumbs();
+    } catch (err) {
+      savingEl.textContent = "Not saved";
+      toast(err.message);
+    }
+  }, 600);
+  titleInput.addEventListener("input", save);
+  specInput.addEventListener("input", save);
+}
+
+async function addChild(parent) {
+  try {
+    const res = await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/nodes`, {
+      parent: parent.id, title: "New node", spec: "",
+    });
+    await loadGraph(state.slug);
+    renderProject();
+    const input = [...document.querySelectorAll(".card input.title")].find((i) => i.value === "New node");
+    if (input) { input.focus(); input.select(); }
+    return res;
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function expand(node) {
+  try {
+    const res = await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/nodes/${encodeURIComponent(node.id)}/expand`);
+    await waitJob(res.job, `Planning subnodes of ${node.title}…`);
+  } catch (err) {
+    toast(`Planning failed: ${err.message}`);
+  }
+  await loadGraph(state.slug);
+  renderProject();
+}
+
+async function replanApp() {
+  if (!window.confirm("Re-plan replaces every node below the root with a new plan. Continue?")) return;
+  try {
+    const res = await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/plan`);
+    await waitJob(res.job, "Re-planning the whole app…");
+  } catch (err) {
+    toast(`Planning failed: ${err.message}`);
+  }
+  await loadGraph(state.slug);
+  renderProject();
+}
+
+// ---------- generation runs ----------
+
+async function generate(node) {
+  try {
+    const run = await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/nodes/${encodeURIComponent(node.id)}/generate`);
+    showRun(run);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+function stopRunPoll() {
+  if (state.runPoll) clearTimeout(state.runPoll);
+  state.runPoll = null;
+}
+
+function showRun(run) {
+  stopRunPoll();
+  renderRun(run);
+  if (run.status === "running") {
+    const slug = state.slug;
+    const poll = async () => {
+      if (state.slug !== slug) return;
+      try {
+        const fresh = await api("GET", `/api/projects/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run.id)}`);
+        renderRun(fresh);
+        if (fresh.status === "running") state.runPoll = setTimeout(poll, 1500);
+        else if (fresh.status === "failed") { await loadGraph(slug); renderProject(); }
+      } catch (err) {
+        toast(err.message);
+      }
+    };
+    state.runPoll = setTimeout(poll, 1500);
+  }
+}
+
+function renderRun(run) {
+  const panel = document.getElementById("runpanel");
+  panel.hidden = false;
+  const node = state.byId[run.node_id];
+  const name = node ? node.title : run.node_id;
+  const parts = [el("h3", {}, `Generate: ${name}`),
+    el("div", { class: "meta" }, `${run.scope.length} node${run.scope.length === 1 ? "" : "s"} in scope · run ${run.id}`)];
+
+  if (run.status === "running") {
+    parts.push(el("div", { class: "row" }, el("div", { class: "spinner" }), el("span", {}, "Claude Code is writing code…")));
+  }
+  if (run.progress.length) {
+    const prog = el("div", { class: "progress" }, ...run.progress.slice(-60).map((p) => el("div", {}, p)));
+    parts.push(prog);
+    setTimeout(() => (prog.scrollTop = prog.scrollHeight), 0);
+  }
+  if (run.error) parts.push(el("div", { class: "error" }, `Failed: ${run.error}`));
+  if (run.summary) parts.push(el("p", {}, run.summary));
+  if (run.out_of_scope.length) {
+    parts.push(el("div", { class: "warn" }, `Touches files owned by other nodes: ${run.out_of_scope.join(", ")}`));
+  }
+  if (run.check_errors.length) {
+    parts.push(el("div", { class: "error" }, `Syntax check failed:\n${run.check_errors.join("\n")}`));
+  }
+
+  if (run.status === "review") {
+    parts.push(el("div", { class: "meta" }, run.files.length ? `${run.files.length} file(s) changed` : "No file changes"));
+    parts.push(diffView(run.diff));
+    parts.push(el("div", { class: "row" },
+      el("button", { class: "primary", onclick: () => decide(run, "accept") }, "Accept"),
+      el("button", { onclick: () => decide(run, "reject") }, "Reject")));
+  } else if (run.status !== "running") {
+    parts.push(el("div", { class: "row" }, el("span", { class: "muted" }, `Run ${run.status}.`),
+      el("button", { onclick: () => (panel.hidden = true) }, "Close")));
+  }
+  panel.replaceChildren(...parts);
+}
+
+function diffView(diff) {
+  const box = el("div", { class: "diff" });
+  for (const line of (diff || "").split("\n")) {
+    let cls = "";
+    if (line.startsWith("diff --git")) cls = "file";
+    else if (line.startsWith("@@")) cls = "hunk";
+    else if (line.startsWith("+") && !line.startsWith("+++")) cls = "add";
+    else if (line.startsWith("-") && !line.startsWith("---")) cls = "del";
+    box.append(el("div", { class: cls }, line || " "));
+  }
+  return box;
+}
+
+async function decide(run, action) {
+  try {
+    const res = await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/runs/${encodeURIComponent(run.id)}/${action}`);
+    toast(action === "accept" ? "Code merged into the app." : "Changes discarded.");
+    renderRun({ ...run, ...res, diff: "" });
+    await loadGraph(state.slug);
+    renderProject();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+route();

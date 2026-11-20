@@ -1,0 +1,225 @@
+"""HTTP API + static UI."""
+
+from __future__ import annotations
+
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Callable
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .generator import ActiveRunError, Generator
+from .llm import LLM
+from .models import Graph
+from .planner import expand_node, plan_app
+from .store import Project, Workspace
+
+STATIC = Path(__file__).parent / "static"
+
+
+class Jobs:
+    """Background jobs for planning calls (generation has its own persisted runs)."""
+
+    def __init__(self) -> None:
+        self._jobs: dict[str, dict] = {}
+        self._lock = threading.Lock()
+
+    def start(self, kind: str, fn: Callable[[], object], *, background: bool = True) -> dict:
+        job = {"id": uuid.uuid4().hex[:12], "kind": kind, "status": "running", "error": None, "started": time.time()}
+        with self._lock:
+            self._jobs[job["id"]] = job
+
+        def run() -> None:
+            try:
+                fn()
+                job["status"] = "done"
+            except Exception as exc:  # noqa: BLE001
+                job["status"] = "failed"
+                job["error"] = str(exc)
+
+        if background:
+            threading.Thread(target=run, daemon=True).start()
+        else:
+            run()
+        return job
+
+    def get(self, job_id: str) -> dict:
+        with self._lock:
+            if job_id not in self._jobs:
+                raise KeyError(job_id)
+            return dict(self._jobs[job_id])
+
+
+class NewProject(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(min_length=1, max_length=4000)
+
+
+class NodePatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    spec: str | None = Field(default=None, max_length=8000)
+
+
+class NewNode(BaseModel):
+    parent: str
+    title: str = Field(min_length=1, max_length=120)
+    spec: str = Field(default="", max_length=8000)
+
+
+def graph_view(graph: Graph) -> dict:
+    """Graph JSON plus derived status fields for the UI."""
+    statuses = {n.id: n.status() for n in graph.nodes}
+    nodes = []
+    for n in graph.nodes:
+        below = [d.id for d in graph.subtree(n.id)[1:]]
+        nodes.append(
+            {
+                **n.model_dump(),
+                "status": statuses[n.id],
+                "pending_below": sum(1 for d in below if statuses[d] != "generated"),
+            }
+        )
+    return {"project": graph.project.model_dump(), "root": graph.root, "nodes": nodes}
+
+
+def create_app(workspace: Workspace, llm: LLM, *, background: bool = True) -> FastAPI:
+    app = FastAPI(title="graphgen", docs_url="/api/docs")
+    jobs = Jobs()
+    generator = Generator(llm)
+
+    def project_or_404(slug: str) -> Project:
+        try:
+            return workspace.project(slug)
+        except KeyError:
+            raise HTTPException(404, f"no project {slug!r}") from None
+
+    def node_or_404(graph: Graph, node_id: str):
+        try:
+            return graph.get(node_id)
+        except KeyError:
+            raise HTTPException(404, f"no node {node_id!r}") from None
+
+    @app.get("/api/projects")
+    def list_projects() -> list[dict]:
+        return [m.model_dump() for m in workspace.list_projects()]
+
+    @app.post("/api/projects", status_code=201)
+    def new_project(body: NewProject) -> dict:
+        project = workspace.create_project(body.name.strip(), body.description.strip())
+        job = jobs.start("plan", lambda: plan_app(project, llm), background=background)
+        return {"slug": project.slug, "job": job}
+
+    @app.post("/api/projects/{slug}/plan")
+    def replan(slug: str) -> dict:
+        project = project_or_404(slug)
+        return {"job": jobs.start("plan", lambda: plan_app(project, llm), background=background)}
+
+    @app.get("/api/projects/{slug}")
+    def get_project(slug: str) -> dict:
+        project = project_or_404(slug)
+        with project.lock:
+            view = graph_view(project.load())
+        active = generator.active_run(project)
+        view["active_run"] = active.model_dump() if active else None
+        return view
+
+    @app.patch("/api/projects/{slug}/nodes/{node_id}")
+    def patch_node(slug: str, node_id: str, body: NodePatch) -> dict:
+        project = project_or_404(slug)
+        with project.lock:
+            graph = project.load()
+            node = node_or_404(graph, node_id)
+            if body.title is not None:
+                node.title = body.title.strip()
+            if body.spec is not None:
+                node.spec = body.spec
+            node.failed = False
+            project.save(graph)
+            return {"id": node.id, "status": node.status()}
+
+    @app.post("/api/projects/{slug}/nodes", status_code=201)
+    def add_node(slug: str, body: NewNode) -> dict:
+        project = project_or_404(slug)
+        with project.lock:
+            graph = project.load()
+            node_or_404(graph, body.parent)
+            node = graph.add_child(body.parent, body.title.strip(), body.spec)
+            node.planned = True
+            project.save(graph)
+            return {"id": node.id}
+
+    @app.delete("/api/projects/{slug}/nodes/{node_id}")
+    def delete_node(slug: str, node_id: str) -> dict:
+        project = project_or_404(slug)
+        with project.lock:
+            graph = project.load()
+            node_or_404(graph, node_id)
+            try:
+                removed = graph.remove_subtree(node_id)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from None
+            project.save(graph)
+            return {"removed": removed}
+
+    @app.post("/api/projects/{slug}/nodes/{node_id}/expand")
+    def expand(slug: str, node_id: str) -> dict:
+        project = project_or_404(slug)
+        with project.lock:
+            node_or_404(project.load(), node_id)
+        return {"job": jobs.start("expand", lambda: expand_node(project, node_id, llm), background=background)}
+
+    @app.post("/api/projects/{slug}/nodes/{node_id}/generate", status_code=202)
+    def generate(slug: str, node_id: str) -> dict:
+        project = project_or_404(slug)
+        with project.lock:
+            node_or_404(project.load(), node_id)
+        try:
+            run = generator.start(project, node_id, background=background)
+        except ActiveRunError as exc:
+            raise HTTPException(409, str(exc)) from None
+        return generator.get_run(project, run.id).model_dump()
+
+    @app.get("/api/projects/{slug}/runs")
+    def runs(slug: str) -> list[dict]:
+        project = project_or_404(slug)
+        return [r.model_dump(exclude={"diff"}) for r in generator.list_runs(project)]
+
+    @app.get("/api/projects/{slug}/runs/{run_id}")
+    def get_run(slug: str, run_id: str) -> dict:
+        project = project_or_404(slug)
+        try:
+            return generator.get_run(project, run_id).model_dump()
+        except KeyError:
+            raise HTTPException(404, f"no run {run_id!r}") from None
+
+    @app.post("/api/projects/{slug}/runs/{run_id}/{action}")
+    def decide(slug: str, run_id: str, action: str) -> dict:
+        project = project_or_404(slug)
+        if action not in ("accept", "reject"):
+            raise HTTPException(404, "unknown action")
+        try:
+            run = generator.accept(project, run_id) if action == "accept" else generator.reject(project, run_id)
+        except KeyError:
+            raise HTTPException(404, f"no run {run_id!r}") from None
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        return run.model_dump(exclude={"diff"})
+
+    @app.get("/api/jobs/{job_id}")
+    def get_job(job_id: str) -> dict:
+        try:
+            return jobs.get(job_id)
+        except KeyError:
+            raise HTTPException(404, "no such job") from None
+
+    @app.get("/")
+    def index() -> FileResponse:
+        return FileResponse(STATIC / "index.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    return app
