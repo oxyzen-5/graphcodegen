@@ -181,6 +181,7 @@ function renderCanvas() {
     el("span", { class: "spacer" }),
     el("button", { onclick: copyMermaid, title: "Copy the graph as a Mermaid flowchart" }, "Copy Mermaid"),
     el("a", { class: "button", href: `/api/projects/${encodeURIComponent(state.slug)}/export/mermaid`, download: `${state.slug}.mmd` }, "Download .mmd"),
+    el("button", { onclick: openExport, title: "Save the code and the graph to a folder or a .zip" }, "Export…"),
     el("button", { onclick: toggleMaximize, title: "Use the whole browser window for the graph (M)", "aria-pressed": String(!!cs.max) },
       cs.max ? "Restore" : "Maximize"),
     el("button", { onclick: toggleFullscreen, title: "Fill the screen with the graph (F, Esc to leave)" },

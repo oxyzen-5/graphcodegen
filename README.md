@@ -47,6 +47,16 @@ Generated apps live in `~/.graphgen/projects/<slug>/app/`, each its own git repo
 - When tests fail because of code in a node outside scope, Claude names that node and review offers
   **Reject and generate <node>**.
 
+## Export and reopen
+
+**Export…** (on the app's top node, and in the canvas toolbar) saves a project to a folder of your choice, or as a
+`.zip` download:
+
+- the app's code as a git repository with its full history (branch `main`), including any hand edits;
+- `.graphgen/graph.json`: every node's text, links, owned files and status; `.graphgen/graph.mmd`: a Mermaid diagram.
+
+**Import existing code** on such a folder reopens the project with its graph instead of re-reading the code.
+
 ## Hand edits
 
 You can edit the generated app in `~/.graphgen/projects/<slug>/app/` directly. graphgen treats any change it did
@@ -65,4 +75,4 @@ not make as a hand edit: the node that owns the file shows **✎ code edited by 
 ```
 
 Layout: `graphgen/models.py` (graph IR), `store.py` (workspace + git), `llm.py` (Claude Code runner + fake),
-`planner.py`, `generator.py`, `testrun.py` (review-time pytest), `handedits.py` (hand-edit tracking and spec sync), `targets.py` (stack conventions), `server.py` (API), `static/` (UI: `app.js` cards view, `canvas.js` SVG canvas).
+`planner.py`, `generator.py`, `testrun.py` (review-time pytest), `handedits.py` (hand-edit tracking and spec sync), `importer.py` (codebase import), `export.py` (export / reopen), `targets.py` (stack conventions), `server.py` (API), `static/` (UI: `app.js` cards view, `canvas.js` SVG canvas).

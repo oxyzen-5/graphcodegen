@@ -55,6 +55,7 @@ class Project:
     def __init__(self, path: Path):
         self.path = path
         self.slug = path.name
+        self.restored = False  # set when a project is reopened from a graphgen export
         with Project._locks_guard:
             self.lock = Project._locks.setdefault(str(path.resolve()), threading.RLock())
 

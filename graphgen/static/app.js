@@ -180,7 +180,8 @@ async function renderHome() {
     imp.disabled = true;
     try {
       const res = await api("POST", "/api/projects/import", { name: impName.value, path: impPath.value });
-      await waitJob(res.job, `Reading ${impName.value.trim()}…`,
+      if (res.restored) toast("That folder is a graphgen export: reopened it with its graph.");
+      else await waitJob(res.job, `Reading ${impName.value.trim()}…`,
         "Claude Code reads the code (it never changes it) and maps it into nodes. Large codebases take a few minutes.");
       go(res.slug, "app", "cards");
     } catch (err) {
@@ -313,6 +314,7 @@ function focusPanel(node) {
         imported ? "Split into subnodes from code" : node.children.length ? "Re-plan subnodes" : "Plan subnodes with Claude")
     : null;
   const replan = isRoot ? el("button", { onclick: () => replanApp(imported) }, imported ? "Re-scan code" : "Re-plan whole graph") : null;
+  const exportBtn = isRoot ? el("button", { onclick: openExport, title: "Save the code and the graph to a folder or a .zip" }, "Export…") : null;
   const source = isRoot && imported ? el("div", { class: "meta" }, `Imported from ${state.graph.project.imported_from} · stack: ${state.graph.project.target} · code copy: ~/.graphgen/projects/${state.slug}/app`) : null;
   const below = node.pending_below
     ? el("span", { class: "meta" }, `${node.pending_below} subnode${node.pending_below === 1 ? "" : "s"} not generated or stale`)
@@ -325,7 +327,7 @@ function focusPanel(node) {
   return el("section", { class: "panel focus" },
     el("div", { class: "row" }, pill, below, el("span", { class: "spacer" }), saving),
     title, spec, links, hand,
-    el("div", { class: "row" }, gen, plan, replan),
+    el("div", { class: "row" }, gen, plan, replan, exportBtn),
     owns, contract, source);
 }
 
@@ -389,6 +391,46 @@ function handEditedBox(node) {
     el("div", { class: "row" },
       el("button", { class: "primary", onclick: () => adoptSpec(node, text.value) }, p.changed ? "Use this text" : "Mark edits as reviewed"),
       el("button", { onclick: () => { state.proposal = null; renderProject(); } }, "Discard")));
+}
+
+// ---------- export ----------
+
+function openExport() {
+  const name = state.graph.project.name;
+  const path = el("input", { value: `~/graphgen-exports/${state.slug}`, "aria-label": "Folder to export to" });
+  const result = el("div", { class: "meta export-result" });
+  const save = el("button", { class: "primary" }, "Save to folder");
+  const dlg = el("dialog", { class: "export-dialog", "aria-label": `Export ${name}` },
+    el("h3", {}, `Export ${name}`),
+    el("p", { class: "muted" },
+      "Saves the app's code as a git repository (with its history) plus the graph in a .graphgen folder: ",
+      "every node's text, links and files, and a Mermaid diagram. Import the folder later to reopen it here."),
+    el("label", {}, "Folder (must be new or empty)", path),
+    el("div", { class: "row" }, save,
+      el("a", { class: "button", href: `/api/projects/${encodeURIComponent(state.slug)}/export.zip`, download: `${state.slug}.zip` }, "Download .zip"),
+      el("span", { class: "spacer" }),
+      el("button", { onclick: () => dlg.close() }, "Close")),
+    result);
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    result.className = "meta export-result";
+    result.textContent = "Exporting…";
+    try {
+      const res = await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/export`, { path: path.value });
+      result.className = "export-result ok";
+      result.textContent = `Saved to ${res.path}: ${res.code_files} code file${res.code_files === 1 ? "" : "s"}, ` +
+        `${res.nodes} nodes (${res.generated} with generated code).`;
+    } catch (err) {
+      result.className = "export-result error";
+      result.textContent = err.message;
+    }
+    save.disabled = false;
+  });
+  dlg.addEventListener("close", () => dlg.remove());
+  // Inside the full-screen page, so the dialog shows there too.
+  document.body.append(dlg);
+  dlg.showModal();
+  path.select();
 }
 
 async function specFromCode(node) {

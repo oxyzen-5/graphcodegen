@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import threading
 import time
 import uuid
@@ -10,10 +11,12 @@ from typing import Callable
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, PlainTextResponse
+from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .generator import ActiveRunError, Generator
+from .export import ExportError, export_project, export_zip
 from .handedits import apply_spec, hand_edited, propose_spec
 from .importer import ImportError_, create_imported_project, expand_imported_node, scan_project
 from .llm import LLM
@@ -82,6 +85,10 @@ class NodePatch(BaseModel):
 
 class ImportRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
+    path: str = Field(min_length=1, max_length=4096)
+
+
+class ExportRequest(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
 
 
@@ -166,8 +173,29 @@ def create_app(
             raise HTTPException(400, str(exc)) from None
         except Exception as exc:  # noqa: BLE001 - e.g. git clone failing
             raise HTTPException(400, f"could not copy {body.path}: {exc}") from None
-        job = jobs.start("import", lambda emit: scan_project(project, llm, emit), background=background, progress=True)
-        return {"slug": project.slug, "job": job}
+        if project.restored:
+            job = jobs.start("import", lambda: {"restored": True}, background=False)
+        else:
+            job = jobs.start("import", lambda emit: scan_project(project, llm, emit), background=background, progress=True)
+        return {"slug": project.slug, "job": job, "restored": project.restored}
+
+    @app.post("/api/projects/{slug}/export")
+    def export_to_folder(slug: str, body: ExportRequest) -> dict:
+        """Save the code (a git repository with history) and the graph to a folder."""
+        project = project_or_404(slug)
+        try:
+            return export_project(project, Path(body.path.strip()))
+        except (ExportError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.get("/api/projects/{slug}/export.zip")
+    def export_download(slug: str) -> FileResponse:
+        project = project_or_404(slug)
+        archive = export_zip(project)
+        return FileResponse(
+            archive, media_type="application/zip", filename=f"{slug}.zip",
+            background=BackgroundTask(shutil.rmtree, archive.parent, ignore_errors=True),
+        )  # fmt: skip
 
     @app.post("/api/projects/{slug}/plan")
     def replan(slug: str) -> dict:

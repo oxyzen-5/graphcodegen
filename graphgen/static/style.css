@@ -232,3 +232,12 @@ body.cv-fs .toast { z-index: 40; }
 .cv-info.editing .panel.focus { border: 0; padding: 0; background: none; gap: 8px; }
 .cv-info.editing .focus .title { font-size: 15px; }
 .cv-info.editing .focus textarea { min-height: 120px; }
+
+/* export dialog */
+.export-dialog { width: min(560px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--ink); padding: 18px; }
+.export-dialog::backdrop { background: rgba(0,0,0,.45); }
+.export-dialog h3 { margin: 0 0 6px; }
+.export-dialog label { display: grid; gap: 4px; margin: 10px 0; font-size: 13px; }
+.export-result { margin-top: 10px; font-size: 13px; }
+.export-result.ok { color: var(--generated); }
+.export-result.error { color: var(--failed); }

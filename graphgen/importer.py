@@ -115,6 +115,17 @@ def create_imported_project(workspace: Workspace, name: str, source: Path) -> Pr
     except Exception:
         shutil.rmtree(path, ignore_errors=True)
         raise
+
+    from .export import exported_graph  # local import: export uses handedits, which this module also uses
+
+    saved = exported_graph(source)
+    if saved is not None:
+        # A graphgen export: reopen it with its graph (texts, links, ownership, status) instead of scanning.
+        saved.project.slug = slug
+        saved.project.name = name
+        project.save(saved)
+        project.restored = True
+        return project
     graph = Graph(
         project=ProjectMeta(
             slug=slug, name=name, description=f"Imported from {source}", target="existing code",
