@@ -22,7 +22,7 @@ from .importer import ImportError_, create_imported_project, expand_imported_nod
 from .llm import LLM
 from .models import Graph, Link
 from .planner import expand_node, plan_app
-from .store import Project, Workspace
+from .store import Project, Workspace, git
 from .testrun import TestRunner
 
 STATIC = Path(__file__).parent / "static"
@@ -212,6 +212,9 @@ def create_app(
         with project.lock:
             graph = project.load()
             view = graph_view(graph, hand_edited(graph, project.app_dir))
+            # Where the generated code lives, so the UI can tell people where to find it.
+            view["code_dir"] = str(project.app_dir.resolve())
+            view["code_files"] = len([f for f in git(project.app_dir, "ls-files").splitlines() if f])
         active = generator.active_run(project)
         view["active_run"] = active.model_dump() if active else None
         return view

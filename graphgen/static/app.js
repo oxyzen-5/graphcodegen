@@ -315,7 +315,8 @@ function focusPanel(node) {
     : null;
   const replan = isRoot ? el("button", { onclick: () => replanApp(imported) }, imported ? "Re-scan code" : "Re-plan whole graph") : null;
   const exportBtn = isRoot ? el("button", { onclick: openExport, title: "Save the code and the graph to a folder or a .zip" }, "Export…") : null;
-  const source = isRoot && imported ? el("div", { class: "meta" }, `Imported from ${state.graph.project.imported_from} · stack: ${state.graph.project.target} · code copy: ~/.graphgen/projects/${state.slug}/app`) : null;
+  const source = isRoot && imported ? el("div", { class: "meta" }, `Imported from ${state.graph.project.imported_from} · stack: ${state.graph.project.target}`) : null;
+  const where = isRoot ? codeLocation() : null;
   const below = node.pending_below
     ? el("span", { class: "meta" }, `${node.pending_below} subnode${node.pending_below === 1 ? "" : "s"} not generated or stale`)
     : null;
@@ -328,7 +329,27 @@ function focusPanel(node) {
     el("div", { class: "row" }, pill, below, el("span", { class: "spacer" }), saving),
     title, spec, links, hand,
     el("div", { class: "row" }, gen, plan, replan, exportBtn),
-    owns, contract, source);
+    where, owns, contract, source);
+}
+
+// Where the app's code is saved on disk, with a copy button.
+function codeLocation() {
+  const g = state.graph;
+  const files = g.code_files || 0;
+  const copy = el("button", { class: "copy", title: "Copy the folder path" }, "Copy path");
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(g.code_dir);
+      copy.textContent = "Copied";
+      setTimeout(() => (copy.textContent = "Copy path"), 1500);
+    } catch {
+      toast(g.code_dir);
+    }
+  });
+  return el("div", { class: "code-location" },
+    el("span", { class: "muted" }, files > 2 ? `Code (${files} files) is saved in` : "Code will be saved in"),
+    el("code", {}, g.code_dir), copy,
+    el("span", { class: "muted" }, "· a git repository with one commit per accepted generation; use Export… to save a copy elsewhere."));
 }
 
 function card(node) {
@@ -675,6 +696,9 @@ function renderRun(run) {
     parts.push(el("div", { class: "meta" }, run.files.length ? `${run.files.length} file(s) changed` : "No file changes"));
     parts.push(diffView(run.diff));
   } else if (run.status !== "running") {
+    if (run.status === "accepted" && state.graph && state.graph.code_dir) {
+      parts.push(el("div", { class: "code-location" }, el("span", { class: "muted" }, "Saved in"), el("code", {}, state.graph.code_dir)));
+    }
     parts.push(el("div", { class: "row" }, el("span", { class: "muted" }, `Run ${run.status}.`),
       el("button", { onclick: hideRunPanel }, "Close")));
   }
@@ -725,7 +749,7 @@ async function decide(run, action) {
   try {
     const res = await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/runs/${encodeURIComponent(run.id)}/${action}`);
     if (action === "fix" || action === "retest") return showRun(res);
-    toast(action === "accept" ? "Code merged into the app." : "Changes discarded.");
+    toast(action === "accept" ? `Code saved in ${state.graph.code_dir}` : "Changes discarded.");
     renderRun({ ...run, ...res, diff: "" });
     await loadGraph(state.slug);
     renderProject();

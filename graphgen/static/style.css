@@ -241,3 +241,8 @@ body.cv-fs .toast { z-index: 40; }
 .export-result { margin-top: 10px; font-size: 13px; }
 .export-result.ok { color: var(--generated); }
 .export-result.error { color: var(--failed); }
+
+/* where the code lives */
+.code-location { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.code-location code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; word-break: break-all; }
+.code-location .copy { padding: 2px 8px; font-size: 12px; }
