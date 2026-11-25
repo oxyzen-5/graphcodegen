@@ -5,6 +5,8 @@
 const state = {
   slug: null,
   nodeId: null,
+  view: "cards", // or "canvas"
+  canvas: null, // canvas pan/zoom/collapse state, see canvas.js
   graph: null,
   byId: {},
   runPoll: null,
@@ -95,21 +97,36 @@ const statusHelp = {
 function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   if (parts[0] === "p" && parts[1]) {
-    openProject(parts[1], parts[2] || null);
+    openProject(parts[1], parts[2] || null, parts[3] === "canvas" ? "canvas" : "cards");
   } else {
     renderHome();
   }
 }
 window.addEventListener("hashchange", route);
 
-function go(slug, nodeId) {
-  location.hash = `#/p/${encodeURIComponent(slug)}/${encodeURIComponent(nodeId)}`;
+function hashFor(slug, nodeId, view = state.view) {
+  return `#/p/${encodeURIComponent(slug)}/${encodeURIComponent(nodeId)}${view === "canvas" ? "/canvas" : ""}`;
+}
+
+function go(slug, nodeId, view = state.view) {
+  location.hash = hashFor(slug, nodeId, view);
+}
+
+function renderViewSwitch() {
+  const box = document.getElementById("viewswitch");
+  if (!state.slug) return box.replaceChildren();
+  const btn = (view, label) => el("button", {
+    "aria-pressed": String(state.view === view), class: state.view === view ? "on" : "",
+    onclick: () => state.view !== view && go(state.slug, state.nodeId, view),
+  }, label);
+  box.replaceChildren(btn("cards", "Cards"), btn("canvas", "Canvas"));
 }
 
 // ---------- home ----------
 
 async function renderHome() {
   state.slug = null;
+  renderViewSwitch();
   stopRunPoll();
   document.getElementById("runpanel").hidden = true;
   document.getElementById("crumbs").replaceChildren();
@@ -171,8 +188,9 @@ async function loadGraph(slug) {
   return g;
 }
 
-async function openProject(slug, nodeId) {
+async function openProject(slug, nodeId, view) {
   state.slug = slug;
+  state.view = view;
   try {
     await loadGraph(slug);
   } catch (err) {
@@ -180,6 +198,7 @@ async function openProject(slug, nodeId) {
     return renderHome();
   }
   state.nodeId = nodeId && state.byId[nodeId] ? nodeId : state.graph.root;
+  renderViewSwitch();
   renderProject();
   const active = state.graph.active_run;
   if (active) showRun(active);
@@ -204,12 +223,17 @@ function renderCrumbs() {
     if (i) items.push(el("span", { class: "sep" }, "›"));
     items.push(i === chain.length - 1
       ? el("span", { class: "here" }, n.title)
-      : el("a", { href: `#/p/${encodeURIComponent(state.slug)}/${encodeURIComponent(n.id)}` }, n.title));
+      : el("a", { href: hashFor(state.slug, n.id) }, n.title));
   });
   crumbs.replaceChildren(...items);
 }
 
 function renderProject() {
+  if (state.view === "canvas") renderCanvas();
+  else renderCards();
+}
+
+function renderCards() {
   const node = state.byId[state.nodeId];
   renderCrumbs();
   const main = document.getElementById("main");
@@ -358,6 +382,7 @@ function bindSave(node, titleInput, specInput, savingEl, pillEl) {
       pillEl.replaceWith((pillEl = statusPill(res.status)));
       savingEl.textContent = "Saved";
       if (node.id === state.nodeId) renderCrumbs();
+      if (state.view === "canvas") canvasRelabel(node);
     } catch (err) {
       savingEl.textContent = "Not saved";
       toast(err.message);

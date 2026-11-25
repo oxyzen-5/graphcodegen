@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -147,6 +147,13 @@ def create_app(
         active = generator.active_run(project)
         view["active_run"] = active.model_dump() if active else None
         return view
+
+    @app.get("/api/projects/{slug}/export/mermaid", response_class=PlainTextResponse)
+    def export_mermaid(slug: str) -> PlainTextResponse:
+        project = project_or_404(slug)
+        with project.lock:
+            text = project.load().to_mermaid()
+        return PlainTextResponse(text, headers={"Content-Disposition": f'inline; filename="{slug}.mmd"'})
 
     @app.patch("/api/projects/{slug}/nodes/{node_id}")
     def patch_node(slug: str, node_id: str, body: NodePatch) -> dict:

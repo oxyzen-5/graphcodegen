@@ -135,3 +135,55 @@ h2 { font-size: 15px; margin: 24px 0 10px; color: var(--quiet); font-weight: 600
 .pill.t-failed, .pill.t-error { color: var(--failed); border-color: var(--failed); }
 .pill.t-skipped { color: var(--draft); border-color: var(--draft); }
 .testout { max-height: 320px; overflow: auto; font-size: 12px; margin: 6px 0 0; white-space: pre-wrap; }
+
+/* view switch */
+.viewswitch { margin-left: auto; display: flex; }
+.viewswitch button { border-radius: 0; padding: 4px 12px; }
+.viewswitch button:first-child { border-radius: 8px 0 0 8px; }
+.viewswitch button:last-child { border-radius: 0 8px 8px 0; margin-left: -1px; }
+.viewswitch button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+a.button { display: inline-block; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 6px 12px; border-radius: 8px; }
+a.button:hover { border-color: var(--accent); }
+
+/* canvas */
+.cv-toolbar { margin-bottom: 8px; }
+.cv-hint { font-size: 12px; }
+.cv-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+svg.cv { display: block; width: 100%; height: 62vh; min-height: 320px; cursor: grab; touch-action: none; user-select: none; }
+svg.cv.panning { cursor: grabbing; }
+.cv-tree { fill: none; stroke: var(--line); stroke-width: 1.5; }
+.cv-link { fill: none; stroke: var(--quiet); stroke-width: 1.3; stroke-dasharray: 5 4; opacity: .7; }
+.cv-link.sel { stroke: var(--accent); opacity: 1; stroke-width: 2; }
+.cv-arrowhead { fill: var(--quiet); }
+.cv-arrowhead.sel { fill: var(--accent); }
+.cv-node { cursor: pointer; }
+.cv-node:focus { outline: none; }
+.cv-box { fill: var(--panel); stroke: var(--line); stroke-width: 1.2; }
+.cv-node:hover .cv-box, .cv-node:focus-visible .cv-box { stroke: var(--accent); }
+.cv-node.sel .cv-box { stroke: var(--accent); stroke-width: 2.5; }
+.cv-stripe { fill: var(--draft); }
+.cv-node.st-generated .cv-stripe { fill: var(--generated); }
+.cv-node.st-stale .cv-stripe { fill: var(--stale); }
+.cv-node.st-failed .cv-stripe { fill: var(--failed); }
+.cv-node.st-stale .cv-box { stroke: var(--stale); }
+.cv-node.st-failed .cv-box { stroke: var(--failed); }
+.cv-title { font: 600 13px system-ui, sans-serif; fill: var(--ink); }
+.cv-sub { font: 11.5px system-ui, sans-serif; fill: var(--quiet); }
+.cv-flag { font: 700 14px system-ui, sans-serif; fill: var(--stale); }
+.cv-flag.error { fill: var(--failed); }
+.cv-below-count { font: 11px system-ui, sans-serif; fill: var(--stale); }
+.cv-toggle circle { fill: var(--panel); stroke: var(--line); }
+.cv-toggle text { font: 600 10px system-ui, sans-serif; fill: var(--quiet); }
+.cv-toggle:hover circle, .cv-toggle:focus-visible circle { stroke: var(--accent); }
+.cv-toggle:focus { outline: none; }
+.cv-legend { margin: 8px 0 14px; gap: 10px; }
+.cv-dash { letter-spacing: 1px; }
+.cv-below { display: grid; grid-template-columns: minmax(0, 2fr) minmax(220px, 1fr); gap: 14px; align-items: start; }
+.cv-inspector { display: grid; gap: 8px; }
+.cv-checks h3 { margin: 0 0 8px; font-size: 14px; }
+.cv-checks ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
+.cv-checks li.warn::marker { color: var(--stale); }
+.cv-checks li.error::marker { color: var(--failed); }
+.cv-checks li a { color: var(--ink); }
+.cv-checks li a:hover { color: var(--accent); }
+@media (max-width: 900px) { .cv-below { grid-template-columns: 1fr; } .cv-hint { display: none; } }

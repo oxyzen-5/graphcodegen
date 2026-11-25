@@ -127,3 +127,16 @@ def test_build_prompt_lists_external_contracts():
     assert "get_session() -> Session" in prompt
     assert "app/core/db.py -> app.storage" in prompt
     assert "SCOPE_IDS: app.tasks, app.tasks.create_task" in prompt
+
+
+def test_to_mermaid():
+    g = make_graph()
+    from graphgen.models import Link
+
+    g.get("app.tasks.create_task").title = 'Create "task"'
+    g.get("app.tasks.create_task").links.append(Link(to="app", kind="calls!"))
+    text = g.to_mermaid()
+    assert text.startswith("flowchart LR\n")
+    assert '    n2["Create #quot;task#quot;"]:::draft' in text
+    assert "    n0 --> n1" in text and "    n1 --> n2" in text
+    assert "    n2 -. calls .-> n0" in text

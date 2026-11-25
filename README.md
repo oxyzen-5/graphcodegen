@@ -6,6 +6,8 @@ Design an app as a drill-down graph of plain-language nodes, then generate code 
 2. Each node is a text field saying what that part does. Open a node to see its subnodes; plan deeper levels on demand.
 3. Edit any node's text, and which other nodes it **uses** (the chips under it). Changed text turns a node **stale**.
 4. Click **Generate** on a node to build it and all its subnodes (on the root: the whole app).
+   Switch to **Canvas** (top right) to see the whole graph: subnodes left to right, "uses" links as dashed
+   arrows, collapse/expand, pan and zoom, live checks (empty specs, link cycles, failed nodes) and Mermaid export.
 5. Review the diff and the app's test results. **Fix with Claude** sends failing tests back for another pass;
    **Accept** merges it into the app's git repo, **Reject** discards it.
 
@@ -47,4 +49,4 @@ Generated apps live in `~/.graphgen/projects/<slug>/app/`, each its own git repo
 ```
 
 Layout: `graphgen/models.py` (graph IR), `store.py` (workspace + git), `llm.py` (Claude Code runner + fake),
-`planner.py`, `generator.py`, `testrun.py` (review-time pytest), `targets.py` (stack conventions), `server.py` (API), `static/` (UI).
+`planner.py`, `generator.py`, `testrun.py` (review-time pytest), `targets.py` (stack conventions), `server.py` (API), `static/` (UI: `app.js` cards view, `canvas.js` SVG canvas).

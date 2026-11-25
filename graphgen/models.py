@@ -153,6 +153,30 @@ class Graph(BaseModel):
             lines.append(f"{'  ' * self.depth(n.id)}- [{n.id}] {n.title}: {spec}")
         return "\n".join(lines)
 
+    def to_mermaid(self) -> str:
+        """Mermaid flowchart: solid arrows for subnodes, dotted labelled arrows for links."""
+        ids = {n.id: f"n{i}" for i, n in enumerate(self.subtree(self.root))}
+        lines = ["flowchart LR"]
+        for n in self.subtree(self.root):
+            label = n.title.replace('"', "#quot;")
+            lines.append(f'    {ids[n.id]}["{label}"]:::{n.status()}')
+        for n in self.subtree(self.root):
+            for child in n.children:
+                if child in ids:
+                    lines.append(f"    {ids[n.id]} --> {ids[child]}")
+        for n in self.subtree(self.root):
+            for link in n.links:
+                if link.to in ids:
+                    kind = re.sub(r"[^\w ]", "", link.kind) or "uses"
+                    lines.append(f"    {ids[n.id]} -. {kind} .-> {ids[link.to]}")
+        lines += [
+            "    classDef draft stroke:#8a93a6",
+            "    classDef generated stroke:#1f8a4c",
+            "    classDef stale stroke:#b7791f",
+            "    classDef failed stroke:#c53030",
+        ]
+        return "\n".join(lines) + "\n"
+
 
 _slug_re = re.compile(r"[^a-z0-9]+")
 
