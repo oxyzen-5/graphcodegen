@@ -47,6 +47,16 @@ Generated apps live in `~/.graphgen/projects/<slug>/app/`, each its own git repo
 - When tests fail because of code in a node outside scope, Claude names that node and review offers
   **Reject and generate <node>**.
 
+## Search
+
+The search box in the top bar (press **/**) finds nodes two ways:
+
+- **As you type**: instant matches on node names, texts and file names.
+- **Enter / Ask Claude**: ask in your own words, e.g. *"I want to change the background colour"* or *"the part that
+  stops people typing very long expressions"*. graphgen searches the code for your keywords, then Claude picks the
+  nodes to open and says why. Results are highlighted on the canvas; clicking one opens that node's editor (in
+  place, in full screen).
+
 ## Export and reopen
 
 **Export…** (on the app's top node, and in the canvas toolbar) saves a project to a folder of your choice, or as a
@@ -75,4 +85,4 @@ not make as a hand edit: the node that owns the file shows **✎ code edited by 
 ```
 
 Layout: `graphgen/models.py` (graph IR), `store.py` (workspace + git), `llm.py` (Claude Code runner + fake),
-`planner.py`, `generator.py`, `testrun.py` (review-time pytest), `handedits.py` (hand-edit tracking and spec sync), `importer.py` (codebase import), `export.py` (export / reopen), `targets.py` (stack conventions), `server.py` (API), `static/` (UI: `app.js` cards view, `canvas.js` SVG canvas).
+`planner.py`, `generator.py`, `testrun.py` (review-time pytest), `handedits.py` (hand-edit tracking and spec sync), `importer.py` (codebase import), `export.py` (export / reopen), `search.py` (find nodes from a question), `targets.py` (stack conventions), `server.py` (API), `static/` (UI: `app.js` cards view, `canvas.js` SVG canvas).

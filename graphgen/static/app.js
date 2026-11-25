@@ -133,6 +133,7 @@ function go(slug, nodeId, view = state.view) {
 
 function renderViewSwitch() {
   const box = document.getElementById("viewswitch");
+  mountSearch(state.slug ? document.getElementById("searchslot") : null);
   if (!state.slug) return box.replaceChildren();
   const btn = (view, label) => el("button", {
     "aria-pressed": String(state.view === view), class: state.view === view ? "on" : "",
@@ -280,6 +281,13 @@ function renderProject() {
 }
 
 function renderCards() {
+  if (state.focusSpec) {
+    state.focusSpec = false;
+    requestAnimationFrame(() => {
+      const t = document.querySelector(".focus textarea");
+      if (t) { t.scrollIntoView({ block: "center" }); t.focus({ preventScroll: true }); }
+    });
+  }
   const node = state.byId[state.nodeId];
   renderCrumbs();
   const main = document.getElementById("main");
@@ -412,6 +420,176 @@ function handEditedBox(node) {
     el("div", { class: "row" },
       el("button", { class: "primary", onclick: () => adoptSpec(node, text.value) }, p.changed ? "Use this text" : "Mark edits as reviewed"),
       el("button", { onclick: () => { state.proposal = null; renderProject(); } }, "Discard")));
+}
+
+// ---------- search ----------
+// One search box, mounted in the top bar (or in the canvas toolbar in full screen, where the top bar is hidden).
+// Typing ranks nodes locally at once; Enter / "Ask Claude" asks the server, which also searches the code.
+
+const search = { el: null, input: null, results: null, slug: null, local: [], ai: null, loading: false, seq: 0 };
+
+function mountSearch(target) {
+  if (!search.el) buildSearch();
+  if (search.slug !== state.slug) {
+    search.slug = state.slug;
+    search.input.value = "";
+    search.local = [];
+    search.ai = null;
+    closeSearch();
+  }
+  if (!target) return search.el.remove();
+  if (search.el.parentNode !== target) target.append(search.el);
+}
+
+function buildSearch() {
+  search.input = el("input", { type: "search", class: "search-input", "aria-label": "Search nodes or ask a question",
+    placeholder: "Find a node, or ask: where do I change the background colour?" });
+  const ask = el("button", { class: "search-ask", title: "Ask Claude which nodes this is about (Enter)" }, "Ask Claude");
+  search.results = el("div", { class: "search-results", hidden: true });
+  search.el = el("div", { class: "search", role: "search" }, search.input, ask, search.results);
+
+  search.input.addEventListener("input", () => {
+    search.ai = null;
+    search.local = localSearch(search.input.value);
+    renderSearchResults();
+  });
+  search.input.addEventListener("focus", () => search.input.value.trim() && renderSearchResults());
+  search.input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); askClaude(); }
+    else if (e.key === "Escape") { closeSearch(); search.input.blur(); }
+    else if (e.key === "ArrowDown") {
+      const first = search.results.querySelector(".search-item");
+      if (first) { e.preventDefault(); first.focus(); }
+    }
+  });
+  search.results.addEventListener("keydown", (e) => {
+    const items = [...search.results.querySelectorAll(".search-item")];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === "ArrowDown" && i < items.length - 1) { e.preventDefault(); items[i + 1].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (i > 0 ? items[i - 1] : search.input).focus(); }
+    else if (e.key === "Escape") { closeSearch(); search.input.focus(); }
+  });
+  ask.addEventListener("click", askClaude);
+  document.addEventListener("mousedown", (e) => {
+    if (search.el && !search.el.contains(e.target)) closeSearch();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "/" || !state.slug || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable]")) return;
+    e.preventDefault();
+    search.input.focus();
+    search.input.select();
+  });
+}
+
+function closeSearch() {
+  if (search.results) search.results.hidden = true;
+}
+
+function nodePath(id) {
+  return ancestors(id).slice(0, -1).map((n) => n.title).join(" › ");
+}
+
+// Filler words that would match almost every node ("I want to change the ... of the app").
+const SEARCH_STOP = new Set(("a an and are as at be but by can could do does for from have how if in into is it its make me my " +
+  "need of on or should so some that the their them then there these this to change want was we what when where which who why " +
+  "will with would you your app page node nodes code show find thing things please like get set add remove use using used able").split(" "));
+
+function localSearch(q) {
+  const words = q.toLowerCase().split(/[^a-z0-9_.\-/]+/).filter((w) => w.length >= 2 && !SEARCH_STOP.has(w));
+  if (!words.length || !state.graph) return [];
+  const whole = q.trim().toLowerCase();
+  const scored = state.graph.nodes.map((n) => {
+    const title = n.title.toLowerCase();
+    const spec = n.spec.toLowerCase();
+    const files = n.owns.join(" ").toLowerCase();
+    let score = title.includes(whole) ? 10 : 0;
+    for (const w of words) score += 3 * title.includes(w) + 1 * spec.includes(w) + 2 * files.includes(w);
+    return { id: n.id, score };
+  });
+  return scored.filter((s) => s.score > 0).sort((a, b) => b.score - a.score).slice(0, 6).map((s) => s.id);
+}
+
+async function askClaude() {
+  const q = search.input.value.trim();
+  if (!q || !state.slug) return;
+  const seq = ++search.seq;
+  search.loading = true;
+  search.ai = null;
+  renderSearchResults();
+  try {
+    const res = await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/search`, { q });
+    if (seq !== search.seq) return;
+    search.ai = res;
+    highlightNodes(res.matches.map((m) => m.id));
+  } catch (err) {
+    if (seq === search.seq) search.ai = { matches: [], answer: `Search failed: ${err.message}` };
+  }
+  if (seq === search.seq) {
+    search.loading = false;
+    renderSearchResults();
+  }
+}
+
+function searchItem(id, reason) {
+  const n = state.byId[id];
+  if (!n) return null;
+  const path = nodePath(id);
+  return el("button", { class: "search-item", onclick: () => openSearchResult(id) },
+    el("div", { class: "row" }, el("strong", {}, n.title), statusPill(n.status),
+      n.hand_edited && n.hand_edited.length ? el("span", { class: "hand" }, "✎") : null),
+    path ? el("div", { class: "meta" }, path) : null,
+    el("div", { class: "search-why" }, reason || trimText(n.spec, 140)));
+}
+
+function trimText(s, n) {
+  const t = (s || "").split(/\s+/).join(" ").trim();
+  return t.length > n ? t.slice(0, n - 1) + "…" : t;
+}
+
+function renderSearchResults() {
+  const box = search.results;
+  const parts = [];
+  if (search.loading) {
+    parts.push(el("div", { class: "search-status" }, el("div", { class: "spinner small" }),
+      "Claude is reading the graph and searching the code…"));
+  } else if (search.ai) {
+    if (search.ai.answer) parts.push(el("div", { class: "search-answer" }, search.ai.answer));
+    if (search.ai.matches.length) {
+      parts.push(el("div", { class: "search-head" }, "Claude suggests"), ...search.ai.matches.map((m) => searchItem(m.id, m.reason)));
+    }
+  }
+  const aiIds = new Set(search.ai ? search.ai.matches.map((m) => m.id) : []);
+  const local = search.local.filter((id) => !aiIds.has(id));
+  if (local.length) parts.push(el("div", { class: "search-head" }, search.ai ? "Other text matches" : "Matching nodes"), ...local.map((id) => searchItem(id)));
+  if (!parts.length && search.input.value.trim()) {
+    parts.push(el("div", { class: "search-status" }, "No node names match. Press Enter to ask Claude: it understands questions and searches the code."));
+  }
+  box.replaceChildren(...parts.filter(Boolean));
+  box.hidden = !parts.length;
+}
+
+// Go to a result: on the canvas, reveal and highlight it with its editor open; in cards, open its editor.
+function openSearchResult(id) {
+  closeSearch();
+  if (state.view === "canvas") {
+    const cs = canvasState();
+    if (!cs.highlight || !cs.highlight.has(id)) highlightNodes([id]);
+    cs.cardEditing = cs.max || isFullscreen();
+    cs.focusEditor = true;
+    revealNode(id);
+  } else {
+    state.focusSpec = true;
+    if (state.nodeId === id) renderProject();
+    else go(state.slug, id, "cards");
+  }
+}
+
+function highlightNodes(ids) {
+  if (state.view !== "canvas") return;
+  const cs = canvasState();
+  cs.highlight = new Set(ids);
+  renderCanvas();
 }
 
 // ---------- export ----------

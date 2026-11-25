@@ -177,6 +177,8 @@ class FakeLLM:
 
 
 def default_fake_structured(prompt: str, schema: dict) -> dict:
+    if "answer" in schema.get("properties", {}):
+        return fake_search(prompt)
     if "explanation" in schema.get("properties", {}):
         return {"spec": "Spec rewritten offline to include the hand edits.", "changed": True,
                 "explanation": "Fake explanation of the hand edits."}
@@ -262,3 +264,20 @@ def fake_import_expand(prompt: str) -> dict:
          "uses": [], "files": [f], "contract": ""}
         for f in files
     ]}
+
+
+def fake_search(prompt: str) -> dict:
+    """Offline search: nodes with code hits first, then nodes whose block mentions a question word."""
+    import re
+
+    question = prompt.split("\n", 1)[0].removeprefix("Question from the user:").lower()
+    words = [w for w in re.findall(r"[a-z]{3,}", question) if w not in {"the", "want", "change", "where", "how"}]
+    blocks = re.split(r"\n(?=- id: )", prompt.split("Code search for", 1)[0])
+    hits_part = prompt.split("by owning node:", 1)[1] if "by owning node:" in prompt else ""
+    ordered = [m.group(1) for m in re.finditer(r"^- ([\w.]+): ", hits_part, re.M)]
+    for block in blocks:
+        m = re.match(r"- id: (\S+)", block)
+        if m and any(w in block.lower() for w in words) and m.group(1) not in ordered:
+            ordered.append(m.group(1))
+    matches = [{"id": nid, "reason": f"Offline match for: {', '.join(words)}"} for nid in ordered[:5]]
+    return {"matches": matches, "answer": "Offline search result." if matches else "Nothing matched."}

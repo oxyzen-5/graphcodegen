@@ -216,6 +216,8 @@ function renderCanvas() {
   stage.replaceChildren(toolbar, el("div", { class: "cv-wrap" }, board, infoCard(node)));
   main.append(legend, el("div", { class: "cv-below" }, inspector, checksPanel));
   cs.refit = fit;
+  // The top bar is hidden in full screen, so the search box moves into the toolbar there.
+  mountSearch(isFullscreen() ? toolbar : document.getElementById("searchslot"));
   if (cs.focusEditor) {
     cs.focusEditor = false;
     requestAnimationFrame(focusEditor);
@@ -228,7 +230,8 @@ function renderCanvas() {
 
 function nodeShape(n, p, cs, flag) {
   const sel = n.id === state.nodeId;
-  const g = svg("g", { class: `cv-node st-${n.status}${sel ? " sel" : ""}`, transform: `translate(${p.x},${p.y})`, tabindex: "0", role: "button",
+  const found = cs.highlight && cs.highlight.has(n.id);
+  const g = svg("g", { class: `cv-node st-${n.status}${sel ? " sel" : ""}${found ? " found" : ""}`, transform: `translate(${p.x},${p.y})`, tabindex: "0", role: "button",
     "aria-label": `${n.title}, ${n.status}`, "data-id": n.id,
     // Selecting re-renders the canvas, so a native dblclick would lose its target: time it ourselves.
     onclick: () => {

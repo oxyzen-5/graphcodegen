@@ -246,3 +246,27 @@ body.cv-fs .toast { z-index: 40; }
 .code-location { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
 .code-location code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; word-break: break-all; }
 .code-location .copy { padding: 2px 8px; font-size: 12px; }
+
+/* search */
+.searchslot { flex: 1; display: flex; justify-content: center; min-width: 0; }
+.search { position: relative; display: flex; gap: 6px; width: min(560px, 100%); }
+.search-input { padding: 6px 10px; }
+.search-ask { white-space: nowrap; padding: 4px 10px; }
+.search-results { position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 50; max-height: min(70vh, 560px); overflow: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 12px 32px rgba(0,0,0,.3); padding: 6px; display: grid; gap: 2px; }
+.search-results[hidden] { display: none; }
+.search-head { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--quiet); padding: 8px 8px 2px; }
+.search-answer { font-size: 13px; padding: 8px; border-bottom: 1px solid var(--line); margin-bottom: 2px; }
+.search-status { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--quiet); padding: 10px 8px; }
+.spinner.small { width: 16px; height: 16px; border-width: 2px; margin: 0; }
+.search-item { display: grid; gap: 2px; text-align: left; border: 1px solid transparent; background: none; padding: 8px; border-radius: 8px; width: 100%; }
+.search-item:hover, .search-item:focus-visible { border-color: var(--accent); outline: none; }
+.search-item .row { gap: 8px; }
+.search-why { font-size: 12.5px; color: var(--quiet); }
+.cv-toolbar .search { width: min(520px, 40vw); }
+@media (max-width: 900px) { .search-ask { display: none; } .topbar { flex-wrap: wrap; } .searchslot { order: 3; flex-basis: 100%; } }
+
+/* canvas: nodes found by search */
+.cv-node.found .cv-box { stroke: var(--hunk); stroke-width: 3; }
+@keyframes cv-found { 0%, 100% { stroke-opacity: 1; } 50% { stroke-opacity: .35; } }
+.cv-node.found:not(.sel) .cv-box { animation: cv-found 1.6s ease-in-out 3; }

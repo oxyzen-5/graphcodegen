@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from .generator import ActiveRunError, Generator
 from .export import ExportError, export_project, export_zip
 from .handedits import apply_spec, hand_edited, propose_spec
+from .search import search as search_nodes
 from .importer import ImportError_, create_imported_project, expand_imported_node, scan_project
 from .llm import LLM
 from .models import Graph, Link
@@ -90,6 +91,10 @@ class ImportRequest(BaseModel):
 
 class ExportRequest(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
+
+
+class SearchRequest(BaseModel):
+    q: str = Field(min_length=1, max_length=1000)
 
 
 class SpecUpdate(BaseModel):
@@ -178,6 +183,12 @@ def create_app(
         else:
             job = jobs.start("import", lambda emit: scan_project(project, llm, emit), background=background, progress=True)
         return {"slug": project.slug, "job": job, "restored": project.restored}
+
+    @app.post("/api/projects/{slug}/search")
+    def search(slug: str, body: SearchRequest) -> dict:
+        """Ask Claude which nodes a question or wanted change is about (uses a code search too)."""
+        project = project_or_404(slug)
+        return search_nodes(project, body.q.strip(), llm)
 
     @app.post("/api/projects/{slug}/export")
     def export_to_folder(slug: str, body: ExportRequest) -> dict:
