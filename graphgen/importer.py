@@ -76,7 +76,10 @@ def copy_source(source: Path, dest: Path) -> None:
     if not source.is_dir():
         raise ImportError_(f"{source} is not a directory")
     if (source / ".git").exists():
-        git(dest.parent, "clone", "-q", "--no-hardlinks", str(source), dest.name)
+        # The clone's upload-pack runs as its own git process and does not inherit -c options, so it
+        # needs safe.directory itself for sources on foreign-owned mounts.
+        git(dest.parent, "clone", "-q", "--no-hardlinks", "-u", "git -c safe.directory='*' upload-pack",
+            str(source), dest.name)  # fmt: skip
         git(dest, "checkout", "-q", "-B", "main")
         git(dest, "remote", "remove", "origin", check=False)
     else:
