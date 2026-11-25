@@ -143,7 +143,7 @@ def validate_links(graph: Graph, node_id: str, links: list[Link]) -> list[Link]:
 def create_app(
     workspace: Workspace, llm: LLM, *, background: bool = True, tester: TestRunner | None = None
 ) -> FastAPI:
-    app = FastAPI(title="graphgen", docs_url="/api/docs")
+    app = FastAPI(title="graphcodegen", docs_url="/api/docs")
     jobs = Jobs()
     generator = Generator(llm, tester)
 

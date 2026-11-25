@@ -59,7 +59,7 @@ GEN_SCHEMA = {
 }
 
 SYSTEM = (
-    "You are the code generator of graphgen. You implement parts of an application from a tree of "
+    "You are the code generator of graphcodegen. You implement parts of an application from a tree of "
     "plain-language node specs. You only touch code for the nodes in scope, keep everything else "
     "working, and write clean, idiomatic, readable code a developer would keep."
 )
@@ -298,7 +298,7 @@ class Generator:
             if run.files:
                 # Edits made in the app while this run waited for review land first, as a hand edit.
                 commit_hand_edits(project.app_dir)
-                git(worktree, "commit", "-q", "-m", f"graphgen: generate {run.node_id}\n\nrun {run.id}")
+                git(worktree, "commit", "-q", "-m", f"graphcodegen: generate {run.node_id}\n\nrun {run.id}")
                 try:
                     git(project.app_dir, "merge", "-q", "--ff-only", run.branch)
                 except GitError:
@@ -448,10 +448,10 @@ Files owned by nodes outside scope (do not modify, except minimal wiring such as
 Instructions:
 1. Read the existing files first (Glob/Read) and match their style, imports and structure.
 2. Implement every node in scope according to its spec. The repository is the current working directory.
-3. Start every file you create with a comment naming the deepest node it implements, e.g. `# graphgen-node: {target_node.id}`.
+3. Start every file you create with a comment naming the deepest node it implements, e.g. `# graphcodegen-node: {target_node.id}`.
 4. {"Reuse the existing modules; add new files only where the codebase would put them." if meta.imported_from else "Create app/main.py, requirements.txt and shared app/core/ modules if they are missing and the scope needs them."}
 5. Add or update pytest tests under tests/ for the behaviour in scope.
-6. You cannot run commands; write code carefully so it imports and runs. After you finish, graphgen
+6. You cannot run commands; write code carefully so it imports and runs. After you finish, graphcodegen
    installs requirements.txt in a fresh virtualenv and runs `python -m pytest tests` from the repository root,
    then shows the results to the reviewer, so do not mention in the summary that tests were not run.
 
@@ -476,7 +476,7 @@ def build_fix_prompt(graph: Graph, run: Run, problems: str) -> str:
     return f"""{build_prompt(graph, run)}
 
 FOLLOW-UP PASS: you already generated code for this scope in the current directory (files changed so far:
-{", ".join(run.files) or "none"}). graphgen then checked it and found problems:
+{", ".join(run.files) or "none"}). graphcodegen then checked it and found problems:
 
 {problems}
 

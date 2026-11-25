@@ -1,7 +1,7 @@
-"""Codebase import: an existing repository -> a graphgen project whose nodes describe the code.
+"""Codebase import: an existing repository -> a graphcodegen project whose nodes describe the code.
 
 The source is copied into the workspace (git clone when it is a repository, a plain copy
-otherwise), so graphgen never writes to the original. Claude Code reads the copy with read-only
+otherwise), so graphcodegen never writes to the original. Claude Code reads the copy with read-only
 tools and maps it into a node tree: each node gets a spec describing what the code does, the
 files it owns and its contract. Nodes start as "generated" because the code already matches
 their text; editing a node's text then changes the existing code through reviewed diffs.
@@ -60,7 +60,7 @@ IMPORT_SCHEMA = {
 }
 
 SYSTEM = (
-    "You map existing codebases into graphgen node trees. Each node is a short plain-language spec of one "
+    "You map existing codebases into graphcodegen node trees. Each node is a short plain-language spec of one "
     "part of the application, written so a code generator could re-implement that part from the spec and "
     "a developer can change behaviour by editing the text. You only read code; you never change it."
 )
@@ -86,10 +86,10 @@ def copy_source(source: Path, dest: Path) -> None:
         shutil.copytree(source, dest, ignore=shutil.ignore_patterns(*SKIP_DIRS))
         git(dest, "init", "-q", "-b", "main")
         git(dest, "add", "-A")
-        git(dest, "-c", "user.name=graphgen", "-c", "user.email=graphgen@localhost",
-            "commit", "-q", "--allow-empty", "-m", "graphgen: import of existing code")  # fmt: skip
-    git(dest, "config", "user.name", "graphgen")
-    git(dest, "config", "user.email", "graphgen@localhost")
+        git(dest, "-c", "user.name=graphcodegen", "-c", "user.email=graphcodegen@localhost",
+            "commit", "-q", "--allow-empty", "-m", "graphcodegen: import of existing code")  # fmt: skip
+    git(dest, "config", "user.name", "graphcodegen")
+    git(dest, "config", "user.email", "graphcodegen@localhost")
 
 
 def list_files(app_dir: Path) -> list[str]:
@@ -120,7 +120,7 @@ def create_imported_project(workspace: Workspace, name: str, source: Path) -> Pr
 
     saved = exported_graph(source)
     if saved is not None:
-        # A graphgen export: reopen it with its graph (texts, links, ownership, status) instead of scanning.
+        # A graphcodegen export: reopen it with its graph (texts, links, ownership, status) instead of scanning.
         saved.project.slug = slug
         saved.project.name = name
         project.save(saved)
@@ -144,7 +144,7 @@ def scan_project(project: Project, llm: LLM, on_event: ProgressFn | None = None)
         raise ImportError_("no files to import")
     listed = files[:MAX_LISTED_FILES]
     more = f"\n... and {len(files) - len(listed)} more files" if len(files) > len(listed) else ""
-    prompt = f"""Map the existing codebase in the current directory into a graphgen node tree.
+    prompt = f"""Map the existing codebase in the current directory into a graphcodegen node tree.
 
 Files in the repository:
 {chr(10).join(listed)}{more}
@@ -223,7 +223,7 @@ def record_scan(project: Project, result: dict, known_files: set[str]) -> Graph:
         commits = last_commits(project.app_dir)
         for n in graph.nodes:
             n.generated_from = n.spec_hash()
-            # The imported history is not graphgen's, so acknowledge it: only later edits count as hand edits.
+            # The imported history is not graphcodegen's, so acknowledge it: only later edits count as hand edits.
             n.hand_ack = {f: commits[f].sha for f in n.owns if f in commits}
         project.save(graph)
         return graph

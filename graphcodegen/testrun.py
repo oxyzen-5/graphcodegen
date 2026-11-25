@@ -42,7 +42,7 @@ class TestResult(BaseModel):
 
 
 class TestRunner:
-    """Runs pytest for a worktree. ``python`` skips the per-project venv (used by graphgen's own tests)."""
+    """Runs pytest for a worktree. ``python`` skips the per-project venv (used by graphcodegen's own tests)."""
 
     __test__ = False
 
@@ -105,7 +105,7 @@ class TestRunner:
         packaging = next((worktree / f for f in ("pyproject.toml", "setup.py") if (worktree / f).is_file()), None)
         pkg_text = packaging.read_text(encoding="utf-8") if packaging and not reqs.strip() else ""
         want = hashlib.sha256((reqs + "|" + pkg_text + "|" + ",".join(BASE_PACKAGES)).encode()).hexdigest()[:16]
-        stamp = venv / ".graphgen-requirements"
+        stamp = venv / ".graphcodegen-requirements"
         if not stamp.is_file() or stamp.read_text().strip() != want:
             emit("Installing the app's dependencies…")
             cmd = [str(python), "-m", "pip", "install", "-q", "--disable-pip-version-check", *BASE_PACKAGES]

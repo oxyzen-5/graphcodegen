@@ -1,6 +1,6 @@
-"""Hand edits: changes a developer made to generated code outside graphgen.
+"""Hand edits: changes a developer made to generated code outside graphcodegen.
 
-graphgen's own commits have subjects starting with "graphgen:". Any other commit that last
+graphcodegen's own commits have subjects starting with "graphcodegen:". Any other commit that last
 touched a file a node owns is a hand edit, unless the node has acknowledged that commit (after
 its spec was updated to describe the edit). Uncommitted changes in the app are committed as a
 hand edit before each generation and acceptance, so they are never lost and always detected.
@@ -15,8 +15,10 @@ from .llm import LLM
 from .models import Graph
 from .store import Project, git
 
-GRAPHGEN_PREFIX = "graphgen:"
-HAND_EDIT_MESSAGE = "hand edit: changes made outside graphgen"
+GRAPHCODEGEN_PREFIX = "graphcodegen:"
+# Commits made before the rename from "graphgen" still count as the tool's own.
+OWN_PREFIXES = (GRAPHCODEGEN_PREFIX, "graphgen:")
+HAND_EDIT_MESSAGE = "hand edit: changes made outside graphcodegen"
 
 
 @dataclass(frozen=True)
@@ -25,8 +27,8 @@ class LastCommit:
     subject: str
 
     @property
-    def by_graphgen(self) -> bool:
-        return self.subject.startswith(GRAPHGEN_PREFIX)
+    def by_graphcodegen(self) -> bool:
+        return self.subject.startswith(OWN_PREFIXES)
 
 
 def commit_hand_edits(app_dir: Path) -> str | None:
@@ -73,7 +75,7 @@ def hand_edited(graph: Graph, app_dir: Path) -> dict[str, list[str]]:
         files = [
             f for f in n.owns
             if f in dirty
-            or (f in commits and not commits[f].by_graphgen and n.hand_ack.get(f) != commits[f].sha)
+            or (f in commits and not commits[f].by_graphcodegen and n.hand_ack.get(f) != commits[f].sha)
         ]  # fmt: skip
         if files:
             out[n.id] = sorted(files)
@@ -81,10 +83,10 @@ def hand_edited(graph: Graph, app_dir: Path) -> dict[str, list[str]]:
 
 
 def diff_since_generation(app_dir: Path, files: list[str]) -> str:
-    """For each file, the diff from the last graphgen commit that touched it to main."""
+    """For each file, the diff from the last graphcodegen commit that touched it to main."""
     parts = []
     for f in files:
-        base = git(app_dir, "log", "main", "-1", "--format=%H", f"--grep=^{GRAPHGEN_PREFIX}", "--", f).strip()
+        base = git(app_dir, "log", "main", "-1", "--format=%H", "-E", "--grep=^(graphcodegen|graphgen):", "--", f).strip()
         if base:
             parts.append(git(app_dir, "diff", "--no-color", base, "main", "--", f))
         else:
@@ -106,7 +108,7 @@ SPEC_SCHEMA = {
 }
 
 SPEC_SYSTEM = (
-    "You keep graphgen node specs in step with code. A node spec is a short plain-language "
+    "You keep graphcodegen node specs in step with code. A node spec is a short plain-language "
     "description of one part of an application that a code generator implements. A developer "
     "changed the node's code by hand; you rewrite the spec so regenerating it keeps their change."
 )

@@ -4,11 +4,11 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from graphgen.handedits import hand_edited
-from graphgen.importer import record_scan
-from graphgen.llm import FakeLLM
-from graphgen.server import create_app
-from graphgen.store import Workspace, git
+from graphcodegen.handedits import hand_edited
+from graphcodegen.importer import record_scan
+from graphcodegen.llm import FakeLLM
+from graphcodegen.server import create_app
+from graphcodegen.store import Workspace, git
 
 
 def make_repo(root: Path, with_git: bool) -> Path:
@@ -79,7 +79,7 @@ def test_import_plain_directory(tmp_path: Path):
     project = Workspace(tmp_path / "home").project(slug)
     assert not (project.app_dir / "node_modules").exists()
     assert hand_edited(project.load(), project.app_dir) == {}
-    assert "graphgen: import" in git(project.app_dir, "log", "-1", "--format=%s")
+    assert "graphcodegen: import" in git(project.app_dir, "log", "-1", "--format=%s")
 
 
 def test_import_errors(tmp_path: Path):
@@ -90,7 +90,7 @@ def test_import_errors(tmp_path: Path):
 
 def test_record_scan_ownership_rules(tmp_path: Path):
     src = make_repo(tmp_path, with_git=True)
-    from graphgen.importer import create_imported_project
+    from graphcodegen.importer import create_imported_project
 
     project = create_imported_project(Workspace(tmp_path / "home"), "L", src)
     result = {

@@ -1,4 +1,4 @@
-# graphgen
+# graphcodegen
 
 Design an app as a drill-down graph of plain-language nodes, then generate code per node with Claude Code.
 
@@ -19,28 +19,28 @@ Design: [RFC 0001](docs/rfc/0001-graph-code-generator.md). This is the Phase 1 c
 ## Run
 
 Requires Python 3.10+, git, and the [Claude Code](https://claude.com/claude-code) CLI logged in (`claude` on PATH).
-graphgen calls `claude -p` headless, so it uses your existing Claude Code login.
+graphcodegen calls `claude -p` headless, so it uses your existing Claude Code login.
 
 ```sh
-virtualenv ~/.venvs/graphgen            # or: python3 -m venv ~/.venvs/graphgen
-~/.venvs/graphgen/bin/pip install -e ".[dev]"
-~/.venvs/graphgen/bin/python -m graphgen serve      # http://127.0.0.1:8765
+virtualenv ~/.venvs/graphcodegen            # or: python3 -m venv ~/.venvs/graphcodegen
+~/.venvs/graphcodegen/bin/pip install -e ".[dev]"
+~/.venvs/graphcodegen/bin/python -m graphcodegen serve      # http://127.0.0.1:8765
 ```
 
-Options: `--port`, `--home` (workspace, default `~/.graphgen`), `--fake-llm` (offline demo, no Claude calls),
+Options: `--port`, `--home` (workspace, default `~/.graphcodegen`), `--fake-llm` (offline demo, no Claude calls),
 `--no-tests` (skip running the generated app's tests).
-Environment: `GRAPHGEN_MODEL` (passed to `claude --model`), `GRAPHGEN_CLAUDE_BIN`, `GRAPHGEN_HOME`, `GRAPHGEN_NO_TESTS=1`.
+Environment: `GRAPHCODEGEN_MODEL` (passed to `claude --model`), `GRAPHCODEGEN_CLAUDE_BIN`, `GRAPHCODEGEN_HOME`, `GRAPHCODEGEN_NO_TESTS=1`.
 
-Generated apps live in `~/.graphgen/projects/<slug>/app/`, each its own git repo with one commit per accepted generation.
+Generated apps live in `~/.graphcodegen/projects/<slug>/app/`, each its own git repo with one commit per accepted generation.
 
 ## How generation works
 
 - Each run gets a git worktree on branch `gen/<run>`; Claude Code may only read and write files there (no shell).
 - The prompt carries the whole plan as an outline, the full specs of the nodes in scope, and the contracts of nodes they use.
-- The run reports which files implement each node and each node's contract; graphgen stores these on the nodes.
+- The run reports which files implement each node and each node's contract; graphcodegen stores these on the nodes.
 - Review shows the diff, a syntax check of changed Python files, and a warning when files owned by other nodes changed.
 - Review also runs the app's pytest suite in the staging worktree. Each project has its own virtualenv at
-  `~/.graphgen/projects/<slug>/venv`, created on first use (needs network for pip) and re-synced when
+  `~/.graphcodegen/projects/<slug>/venv`, created on first use (needs network for pip) and re-synced when
   `requirements.txt` changes. **Fix with Claude** runs a follow-up pass in the same worktree with the failure output,
   then re-tests; the diff stays one reviewable change.
 - Only one generation per project can be running or awaiting review at a time.
@@ -53,7 +53,7 @@ The search box in the top bar (press **/**) finds nodes two ways:
 
 - **As you type**: instant matches on node names, texts and file names.
 - **Enter / Ask Claude**: ask in your own words, e.g. *"I want to change the background colour"* or *"the part that
-  stops people typing very long expressions"*. graphgen searches the code for your keywords, then Claude picks the
+  stops people typing very long expressions"*. graphcodegen searches the code for your keywords, then Claude picks the
   nodes to open and says why. Results are highlighted on the canvas; clicking one opens that node's editor (in
   place, in full screen).
 
@@ -63,13 +63,13 @@ The search box in the top bar (press **/**) finds nodes two ways:
 `.zip` download:
 
 - the app's code as a git repository with its full history (branch `main`), including any hand edits;
-- `.graphgen/graph.json`: every node's text, links, owned files and status; `.graphgen/graph.mmd`: a Mermaid diagram.
+- `.graphcodegen/graph.json`: every node's text, links, owned files and status; `.graphcodegen/graph.mmd`: a Mermaid diagram.
 
 **Import existing code** on such a folder reopens the project with its graph instead of re-reading the code.
 
 ## Hand edits
 
-You can edit the generated app in `~/.graphgen/projects/<slug>/app/` directly. graphgen treats any change it did
+You can edit the generated app in `~/.graphcodegen/projects/<slug>/app/` directly. graphcodegen treats any change it did
 not make as a hand edit: the node that owns the file shows **✎ code edited by hand** (cards, canvas and Checks).
 
 - Generate commits pending edits first (as `hand edit: …`), tells Claude which files were edited by hand and to
@@ -81,8 +81,8 @@ not make as a hand edit: the node that owns the file shows **✎ code edited by 
 ## Develop
 
 ```sh
-~/.venvs/graphgen/bin/python -m pytest
+~/.venvs/graphcodegen/bin/python -m pytest
 ```
 
-Layout: `graphgen/models.py` (graph IR), `store.py` (workspace + git), `llm.py` (Claude Code runner + fake),
+Layout: `graphcodegen/models.py` (graph IR), `store.py` (workspace + git), `llm.py` (Claude Code runner + fake),
 `planner.py`, `generator.py`, `testrun.py` (review-time pytest), `handedits.py` (hand-edit tracking and spec sync), `importer.py` (codebase import), `export.py` (export / reopen), `search.py` (find nodes from a question), `targets.py` (stack conventions), `server.py` (API), `static/` (UI: `app.js` cards view, `canvas.js` SVG canvas).

@@ -2,11 +2,11 @@ from pathlib import Path
 
 import pytest
 
-from graphgen.generator import ActiveRunError, Generator, build_prompt
-from graphgen.llm import FakeLLM
-from graphgen.models import Graph, Node, ProjectMeta
-from graphgen.planner import expand_node, plan_app
-from graphgen.store import Workspace, git
+from graphcodegen.generator import ActiveRunError, Generator, build_prompt
+from graphcodegen.llm import FakeLLM
+from graphcodegen.models import Graph, Node, ProjectMeta
+from graphcodegen.planner import expand_node, plan_app
+from graphcodegen.store import Workspace, git
 
 
 @pytest.fixture
@@ -70,7 +70,7 @@ def test_generate_accept_then_edit_marks_stale(ws: Workspace):
     run = gen.get_run(project, run.id)
     assert run.status == "review", run.error
     assert "app/app/items/create_item.py" in run.files
-    assert "+# graphgen-node: app.items.create_item" in run.diff
+    assert "+# graphcodegen-node: app.items.create_item" in run.diff
     # Nothing lands in main before acceptance.
     assert not (project.app_dir / "app/app/items.py").exists()
 
@@ -117,10 +117,10 @@ def test_build_prompt_lists_external_contracts():
     storage = g.add_child("app", "Storage", "SQLite storage")
     storage.contract = "get_session() -> Session"
     storage.owns = ["app/core/db.py"]
-    from graphgen.models import Link
+    from graphcodegen.models import Link
 
     g.get("app.tasks").links.append(Link(to=storage.id))
-    from graphgen.generator import Run
+    from graphcodegen.generator import Run
 
     run = Run(id="r", node_id="app.tasks", scope=["app.tasks", "app.tasks.create_task"], spec_hashes={})
     prompt = build_prompt(g, run)
@@ -131,7 +131,7 @@ def test_build_prompt_lists_external_contracts():
 
 def test_to_mermaid():
     g = make_graph()
-    from graphgen.models import Link
+    from graphcodegen.models import Link
 
     g.get("app.tasks.create_task").title = 'Create "task"'
     g.get("app.tasks.create_task").links.append(Link(to="app", kind="calls!"))
@@ -143,7 +143,7 @@ def test_to_mermaid():
 
 
 def test_claude_cmd_excludes_user_settings():
-    from graphgen.llm import ClaudeCodeLLM
+    from graphcodegen.llm import ClaudeCodeLLM
 
     cmd = ClaudeCodeLLM(binary="claude")._base_cmd({"type": "object"}, None)
     assert cmd[cmd.index("--setting-sources") + 1] == "project,local"

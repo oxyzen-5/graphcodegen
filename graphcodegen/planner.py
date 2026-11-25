@@ -45,7 +45,7 @@ EXPAND_SCHEMA = {
 }
 
 SYSTEM = (
-    "You are the planner of graphgen, a tool where software is designed as a tree of nodes. "
+    "You are the planner of graphcodegen, a tool where software is designed as a tree of nodes. "
     "Each node is a short plain-language spec of one part of an application; developers edit "
     "these specs and generate code from them. Write specs a developer can read in five seconds "
     "and a code generator can implement without guessing."

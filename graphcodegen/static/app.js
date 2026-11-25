@@ -1,6 +1,6 @@
 "use strict";
 
-// graphgen UI: no build step, no framework. All user text goes through textContent / value.
+// graphcodegen UI: no build step, no framework. All user text goes through textContent / value.
 
 const state = {
   slug: null,
@@ -8,7 +8,7 @@ const state = {
   view: "cards", // or "canvas"
   canvas: null, // canvas pan/zoom/collapse state, see canvas.js
   proposal: null, // spec proposed from hand edits: {node_id, files, spec, changed, explanation}
-  runHidden: loadPref("graphgen.runHidden"), // id of the run whose panel the user hid
+  runHidden: loadPref("graphcodegen.runHidden"), // id of the run whose panel the user hid
   lastRun: null,
   graph: null,
   byId: {},
@@ -74,7 +74,7 @@ function savePref(key, value) {
 
 function setRunHidden(id) {
   state.runHidden = id;
-  savePref("graphgen.runHidden", id);
+  savePref("graphcodegen.runHidden", id);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -181,7 +181,7 @@ async function renderHome() {
     imp.disabled = true;
     try {
       const res = await api("POST", "/api/projects/import", { name: impName.value, path: impPath.value });
-      if (res.restored) toast("That folder is a graphgen export: reopened it with its graph.");
+      if (res.restored) toast("That folder is a graphcodegen export: reopened it with its graph.");
       else await waitJob(res.job, `Reading ${impName.value.trim()}…`,
         "Claude Code reads the code (it never changes it) and maps it into nodes. Large codebases take a few minutes.");
       go(res.slug, "app", "cards");
@@ -204,7 +204,7 @@ async function renderHome() {
       el("label", {}, "Name", impName),
       el("label", {}, "Folder", impPath),
       el("div", { class: "row" }, imp,
-        el("span", { class: "muted" }, "graphgen works on a copy; your folder is never changed. Editing a node's text then changes the code through reviewed diffs."))),
+        el("span", { class: "muted" }, "graphcodegen works on a copy; your folder is never changed. Editing a node's text then changes the code through reviewed diffs."))),
     el("h2", {}, "Your apps"),
     el("div", { class: "projects", id: "projects" }, el("span", { class: "muted" }, "Loading…"))
   );
@@ -402,7 +402,7 @@ function card(node) {
       del));
 }
 
-// Hand edits: files changed outside graphgen since generation, and a way to fold them into the text.
+// Hand edits: files changed outside graphcodegen since generation, and a way to fold them into the text.
 function handEditedBox(node) {
   const p = state.proposal && state.proposal.node_id === node.id ? state.proposal : null;
   if (!node.hand_edited.length && !p) return null;
@@ -596,13 +596,13 @@ function highlightNodes(ids) {
 
 function openExport() {
   const name = state.graph.project.name;
-  const path = el("input", { value: `~/graphgen-exports/${state.slug}`, "aria-label": "Folder to export to" });
+  const path = el("input", { value: `~/graphcodegen-exports/${state.slug}`, "aria-label": "Folder to export to" });
   const result = el("div", { class: "meta export-result" });
   const save = el("button", { class: "primary" }, "Save to folder");
   const dlg = el("dialog", { class: "export-dialog", "aria-label": `Export ${name}` },
     el("h3", {}, `Export ${name}`),
     el("p", { class: "muted" },
-      "Saves the app's code as a git repository (with its history) plus the graph in a .graphgen folder: ",
+      "Saves the app's code as a git repository (with its history) plus the graph in a .graphcodegen folder: ",
       "every node's text, links and files, and a Mermaid diagram. Import the folder later to reopen it here."),
     el("label", {}, "Folder (must be new or empty)", path),
     el("div", { class: "row" }, save,

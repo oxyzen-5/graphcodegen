@@ -4,10 +4,10 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from graphgen.llm import FakeLLM
-from graphgen.search import keywords
-from graphgen.server import create_app
-from graphgen.store import Workspace, git
+from graphcodegen.llm import FakeLLM
+from graphcodegen.search import keywords
+from graphcodegen.server import create_app
+from graphcodegen.store import Workspace, git
 
 
 def test_keywords():

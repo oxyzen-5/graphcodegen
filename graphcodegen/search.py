@@ -45,7 +45,7 @@ SEARCH_SCHEMA = {
 }
 
 SYSTEM = (
-    "You help people find their way around a graphgen project: an application described as a tree of nodes, "
+    "You help people find their way around a graphcodegen project: an application described as a tree of nodes, "
     "each with plain-language text and the code files it owns. Given a question or a change someone wants to "
     "make, you pick the nodes whose text they should open and edit."
 )

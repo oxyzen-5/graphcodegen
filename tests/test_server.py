@@ -2,9 +2,9 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from graphgen.llm import FakeLLM
-from graphgen.server import create_app
-from graphgen.store import Workspace
+from graphcodegen.llm import FakeLLM
+from graphcodegen.server import create_app
+from graphcodegen.store import Workspace
 
 
 def client(tmp_path: Path) -> TestClient:

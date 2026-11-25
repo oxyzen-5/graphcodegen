@@ -6,9 +6,9 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from graphgen.llm import FakeLLM
-from graphgen.server import create_app
-from graphgen.store import Workspace, git
+from graphcodegen.llm import FakeLLM
+from graphcodegen.server import create_app
+from graphcodegen.store import Workspace, git
 
 
 def setup(tmp_path: Path):
@@ -29,9 +29,9 @@ def test_export_folder_and_reopen(tmp_path: Path):
     assert info["path"] == str(dest.resolve()) and info["code_files"] >= 4 and info["generated"] == 3
 
     assert (dest / "app/app/items.py").is_file() and (dest / "README.md").is_file()
-    assert (dest / ".graphgen/graph.json").is_file() and (dest / ".graphgen/graph.mmd").read_text().startswith("flowchart")
+    assert (dest / ".graphcodegen/graph.json").is_file() and (dest / ".graphcodegen/graph.mmd").read_text().startswith("flowchart")
     log = git(dest, "log", "--format=%s")
-    assert "graphgen: generate app.items" in log and log.startswith("graphgen: export graph")
+    assert "graphcodegen: generate app.items" in log and log.startswith("graphcodegen: export graph")
     assert not git(dest, "remote").strip()
 
     # Same folder again: refused, nothing overwritten.
@@ -48,7 +48,7 @@ def test_export_folder_and_reopen(tmp_path: Path):
     assert all(after[i]["status"] == before[i]["status"] and after[i]["spec"] == before[i]["spec"] for i in before)
     assert all(not n["hand_edited"] for n in after.values())
 
-    # A reopened project exports again (its repo already contains .graphgen).
+    # A reopened project exports again (its repo already contains .graphcodegen).
     res = c.post(f"/api/projects/{res['slug']}/export", json={"path": str(tmp_path / "out2")})
     assert res.status_code == 200, res.text
 
@@ -58,7 +58,7 @@ def test_export_zip(tmp_path: Path):
     res = c.get(f"/api/projects/{slug}/export.zip")
     assert res.status_code == 200 and res.headers["content-type"] == "application/zip"
     names = zipfile.ZipFile(io.BytesIO(res.content)).namelist()
-    assert f"{slug}/app/app/items.py" in names and f"{slug}/.graphgen/graph.json" in names
+    assert f"{slug}/app/app/items.py" in names and f"{slug}/.graphcodegen/graph.json" in names
     assert any(n.startswith(f"{slug}/.git/") for n in names)
 
 

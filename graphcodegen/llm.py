@@ -1,5 +1,5 @@
 """LLM backends. The real one drives Claude Code headless (`claude -p`), so it uses the
-user's existing Claude Code login; no API key handling lives in graphgen.
+user's existing Claude Code login; no API key handling lives in graphcodegen.
 
 Two operations:
 - ``structured``: one prompt in, schema-validated JSON out, no tools (planning).
@@ -25,6 +25,11 @@ AGENT_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
 READ_TOOLS = ["Read", "Glob", "Grep"]
 
 
+def env(name: str) -> str | None:
+    """GRAPHCODEGEN_<name>, falling back to the pre-rename GRAPHGEN_<name>."""
+    return os.environ.get(f"GRAPHCODEGEN_{name}") or os.environ.get(f"GRAPHGEN_{name}")
+
+
 class LLMError(RuntimeError):
     pass
 
@@ -40,8 +45,8 @@ class LLM(Protocol):
 
 class ClaudeCodeLLM:
     def __init__(self, binary: str | None = None, model: str | None = None, timeout: float = 1800):
-        self.binary = binary or os.environ.get("GRAPHGEN_CLAUDE_BIN") or shutil.which("claude") or "claude"
-        self.model = model or os.environ.get("GRAPHGEN_MODEL") or None
+        self.binary = binary or env("CLAUDE_BIN") or shutil.which("claude") or "claude"
+        self.model = model or env("MODEL") or None
         self.timeout = timeout
 
     def _base_cmd(self, schema: dict, system: str | None) -> list[str]:
@@ -77,7 +82,7 @@ class ClaudeCodeLLM:
         try:
             proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=self.timeout)
         except FileNotFoundError as exc:
-            raise LLMError(f"Claude Code CLI not found ({self.binary}); install it or set GRAPHGEN_CLAUDE_BIN") from exc
+            raise LLMError(f"Claude Code CLI not found ({self.binary}); install it or set GRAPHCODEGEN_CLAUDE_BIN") from exc
         except subprocess.TimeoutExpired as exc:
             raise LLMError(f"Claude Code timed out after {self.timeout:.0f}s") from exc
         try:
@@ -102,7 +107,7 @@ class ClaudeCodeLLM:
                 cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
             )
         except FileNotFoundError as exc:
-            raise LLMError(f"Claude Code CLI not found ({self.binary}); install it or set GRAPHGEN_CLAUDE_BIN") from exc
+            raise LLMError(f"Claude Code CLI not found ({self.binary}); install it or set GRAPHCODEGEN_CLAUDE_BIN") from exc
 
         timer = threading.Timer(self.timeout, proc.kill)
         timer.start()
@@ -152,7 +157,7 @@ def describe_block(block: dict, cwd: Path) -> str | None:
 
 
 class FakeLLM:
-    """Deterministic stand-in for tests and offline demos (GRAPHGEN_FAKE_LLM=1)."""
+    """Deterministic stand-in for tests and offline demos (GRAPHCODEGEN_FAKE_LLM=1)."""
 
     def __init__(self, structured_fn=None, agent_fn=None):
         self.structured_fn = structured_fn or default_fake_structured
@@ -224,7 +229,7 @@ def default_fake_agent(prompt: str, cwd: Path, emit: ProgressFn) -> dict:
         rel = "app/" + nid.replace(".", "/") + ".py"
         path = cwd / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"# graphgen-node: {nid}\n\n\ndef run() -> str:\n    return {nid!r}\n", encoding="utf-8")
+        path.write_text(f"# graphcodegen-node: {nid}\n\n\ndef run() -> str:\n    return {nid!r}\n", encoding="utf-8")
         emit(f"Write {rel}")
         nodes.append({"id": nid, "files": [rel], "contract": f"run() -> str  # {nid}"})
     return {"nodes": nodes, "summary": f"Fake generation of {len(ids)} node(s)."}

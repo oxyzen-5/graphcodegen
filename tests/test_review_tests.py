@@ -6,12 +6,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from graphgen.generator import Generator
-from graphgen.llm import FakeLLM
-from graphgen.planner import plan_app
-from graphgen.server import create_app
-from graphgen.store import Workspace
-from graphgen.testrun import TestRunner, parse_pytest
+from graphcodegen.generator import Generator
+from graphcodegen.llm import FakeLLM
+from graphcodegen.planner import plan_app
+from graphcodegen.server import create_app
+from graphcodegen.store import Workspace
+from graphcodegen.testrun import TestRunner, parse_pytest
 
 TESTER = TestRunner(python=sys.executable, timeout=120)
 
