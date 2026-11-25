@@ -215,6 +215,10 @@ function renderCanvas() {
   stage.replaceChildren(toolbar, el("div", { class: "cv-wrap" }, board, infoCard(node)));
   main.append(legend, el("div", { class: "cv-below" }, inspector, checksPanel));
   cs.refit = fit;
+  if (cs.focusEditor && !isFullscreen()) {
+    cs.focusEditor = false;
+    requestAnimationFrame(focusEditor);
+  }
   if (!cs.fitted) {
     cs.fitted = true;
     requestAnimationFrame(() => firstView(board, pos, cs, apply));
@@ -378,15 +382,20 @@ function infoCard(node) {
       el("button", { onclick: () => go(state.slug, node.id, "cards") }, "Open in cards")));
 }
 
-async function editSelected() {
-  if (isFullscreen()) await document.exitFullscreen().catch(() => {});
+// Leaving full screen or maximize re-renders the canvas, so the editor is focused after that render.
+function editSelected() {
   const cs = canvasState();
-  if (cs.max) { cs.max = false; renderCanvas(); }
+  cs.focusEditor = true;
+  cs.max = false;
+  if (isFullscreen()) document.exitFullscreen().catch(() => renderCanvas());  // fullscreenchange re-renders
+  else renderCanvas();
+}
+
+function focusEditor() {
   const target = document.querySelector(".cv-inspector textarea");
-  if (target) {
-    target.scrollIntoView({ behavior: "smooth", block: "center" });
-    target.focus({ preventScroll: true });
-  }
+  if (!target) return;
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
+  target.focus({ preventScroll: true });
 }
 
 // Fit small graphs; for big ones keep text readable and start at the root instead (Fit shows all).
