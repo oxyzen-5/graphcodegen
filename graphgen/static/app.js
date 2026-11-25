@@ -246,11 +246,12 @@ function focusPanel(node) {
     ? el("span", { class: "meta" }, `${node.pending_below} subnode${node.pending_below === 1 ? "" : "s"} not generated or stale`)
     : null;
   const owns = node.owns.length ? el("div", { class: "meta" }, `Owns: ${node.owns.join(", ")}`) : null;
+  const links = linksEditor(node);
   const contract = node.contract ? el("details", { class: "meta" }, el("summary", {}, "Contract"), el("pre", {}, node.contract)) : null;
 
   return el("section", { class: "panel focus" },
     el("div", { class: "row" }, pill, below, el("span", { class: "spacer" }), saving),
-    title, spec,
+    title, spec, links,
     el("div", { class: "row" }, gen, plan, replan),
     owns, contract);
 }
@@ -262,7 +263,6 @@ function card(node) {
   const pill = statusPill(node.status);
   bindSave(node, title, spec, saving, pill);
 
-  const uses = node.links.map((l) => state.byId[l.to]).filter(Boolean);
   const deeper = node.children.length
     ? `Open (${node.children.length}) ›`
     : node.planned ? "Open ›" : "Open › plan subnodes";
@@ -290,11 +290,57 @@ function card(node) {
       node.pending_below ? el("span", { class: "meta" }, `${node.pending_below} below`) : null,
       el("span", { class: "spacer" }), saving),
     title, spec,
-    uses.length ? el("div", { class: "chips" }, "uses:", ...uses.map((u) => el("span", { class: "chip" }, u.title))) : null,
+    linksEditor(node),
     el("div", { class: "actions" },
       el("button", { onclick: () => go(state.slug, node.id) }, deeper),
       el("button", { onclick: () => generate(node) }, "Generate"),
       del));
+}
+
+// "uses" links: chips with a remove button, plus a picker over every other node in outline order.
+function linksEditor(node) {
+  const linked = new Set(node.links.map((l) => l.to));
+  const chips = node.links.filter((l) => state.byId[l.to]).map((l) => {
+    const target = state.byId[l.to];
+    return el("span", { class: "chip", title: target.id },
+      l.kind && l.kind !== "uses" ? `${l.kind}: ${target.title}` : target.title,
+      el("button", { class: "chip-x", "aria-label": `Remove link to ${target.title}`,
+        onclick: () => saveLinks(node, node.links.filter((x) => x.to !== l.to)) }, "×"));
+  });
+
+  const picker = el("select", { class: "link-picker", "aria-label": `Add a node ${node.title} uses` },
+    el("option", { value: "" }, "+ uses…"));
+  for (const n of outlineOrder()) {
+    if (n.id === node.id || linked.has(n.id)) continue;
+    const depth = ancestors(n.id).length - 1;
+    picker.append(el("option", { value: n.id }, `${"\u00a0\u00a0".repeat(depth)}${n.title}`));
+  }
+  picker.addEventListener("change", () => {
+    if (picker.value) saveLinks(node, [...node.links, { to: picker.value, kind: "uses" }]);
+  });
+  return el("div", { class: "chips" }, el("span", { class: "muted" }, "uses:"), ...chips, picker);
+}
+
+function outlineOrder() {
+  const out = [];
+  const walk = (id) => {
+    const n = state.byId[id];
+    if (!n) return;
+    out.push(n);
+    n.children.forEach(walk);
+  };
+  walk(state.graph.root);
+  return out;
+}
+
+async function saveLinks(node, links) {
+  try {
+    const res = await api("PATCH", `/api/projects/${encodeURIComponent(state.slug)}/nodes/${encodeURIComponent(node.id)}`, { links });
+    node.links = res.links;
+    renderProject();
+  } catch (err) {
+    toast(err.message);
+  }
 }
 
 function bindSave(node, titleInput, specInput, savingEl, pillEl) {
@@ -378,14 +424,14 @@ function stopRunPoll() {
 function showRun(run) {
   stopRunPoll();
   renderRun(run);
-  if (run.status === "running") {
+  if (run.status === "running" || run.testing) {
     const slug = state.slug;
     const poll = async () => {
       if (state.slug !== slug) return;
       try {
         const fresh = await api("GET", `/api/projects/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run.id)}`);
         renderRun(fresh);
-        if (fresh.status === "running") state.runPoll = setTimeout(poll, 1500);
+        if (fresh.status === "running" || fresh.testing) state.runPoll = setTimeout(poll, 1500);
         else if (fresh.status === "failed") { await loadGraph(slug); renderProject(); }
       } catch (err) {
         toast(err.message);
@@ -420,17 +466,38 @@ function renderRun(run) {
     parts.push(el("div", { class: "error" }, `Syntax check failed:\n${run.check_errors.join("\n")}`));
   }
 
+  if (run.tests || run.testing) parts.push(testsView(run));
+
   if (run.status === "review") {
+    const broken = run.check_errors.length || (run.tests && ["failed", "error"].includes(run.tests.status));
+    const busy = run.testing;
+    parts.push(el("div", { class: "row" },
+      el("button", { class: broken ? "" : "primary", disabled: busy, onclick: () => decide(run, "accept") }, broken ? "Accept anyway" : "Accept"),
+      el("button", { disabled: busy, onclick: () => decide(run, "reject") }, "Reject"),
+      broken ? el("button", { class: "primary", disabled: busy, title: "Send the failures back to Claude Code to repair the staged code",
+        onclick: () => decide(run, "fix") }, run.fix_attempts ? `Fix again (${run.fix_attempts} tried)` : "Fix with Claude") : null,
+      run.tests ? el("button", { disabled: busy, onclick: () => decide(run, "retest") }, "Re-run tests") : null));
     parts.push(el("div", { class: "meta" }, run.files.length ? `${run.files.length} file(s) changed` : "No file changes"));
     parts.push(diffView(run.diff));
-    parts.push(el("div", { class: "row" },
-      el("button", { class: "primary", onclick: () => decide(run, "accept") }, "Accept"),
-      el("button", { onclick: () => decide(run, "reject") }, "Reject")));
   } else if (run.status !== "running") {
     parts.push(el("div", { class: "row" }, el("span", { class: "muted" }, `Run ${run.status}.`),
       el("button", { onclick: () => (panel.hidden = true) }, "Close")));
   }
   panel.replaceChildren(...parts);
+}
+
+function testsView(run) {
+  const t = run.tests;
+  if (run.testing || !t) {
+    return el("div", { class: "tests" }, el("div", { class: "row" }, el("div", { class: "spinner" }), el("span", {}, "Running the app's tests…")));
+  }
+  const label = { passed: "tests pass", failed: "tests fail", error: "tests error", skipped: "no tests" }[t.status];
+  const head = el("div", { class: "row" }, el("span", { class: `pill t-${t.status}` }, label),
+    el("span", {}, t.summary), t.duration ? el("span", { class: "muted" }, `${t.duration}s`) : null);
+  const details = t.output
+    ? el("details", { open: t.status !== "passed" && t.status !== "skipped" }, el("summary", {}, "pytest output"), el("pre", { class: "testout" }, t.output))
+    : null;
+  return el("div", { class: `tests t-${t.status}` }, head, details);
 }
 
 function diffView(diff) {
@@ -449,6 +516,7 @@ function diffView(diff) {
 async function decide(run, action) {
   try {
     const res = await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/runs/${encodeURIComponent(run.id)}/${action}`);
+    if (action === "fix" || action === "retest") return showRun(res);
     toast(action === "accept" ? "Code merged into the app." : "Changes discarded.");
     renderRun({ ...run, ...res, diff: "" });
     await loadGraph(state.slug);

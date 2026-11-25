@@ -20,6 +20,7 @@ from .llm import LLM
 from .models import Graph
 from .store import GitError, Project, git, write_json
 from .targets import target_brief
+from .testrun import TestResult, TestRunner
 
 RunStatus = Literal["running", "review", "accepted", "rejected", "failed"]
 
@@ -72,6 +73,10 @@ class Run(BaseModel):
     check_errors: list[str] = Field(default_factory=list)
     result_nodes: list[dict] = Field(default_factory=list)
     error: str | None = None
+    # pytest results for the staged worktree; None until tests ran (or when testing is disabled).
+    tests: TestResult | None = None
+    testing: bool = False
+    fix_attempts: int = 0
 
     @property
     def branch(self) -> str:
@@ -81,9 +86,11 @@ class Run(BaseModel):
 class Generator:
     """Owns run state for one workspace; runs generations on background threads."""
 
-    def __init__(self, llm: LLM):
+    def __init__(self, llm: LLM, tester: TestRunner | None = None):
         self.llm = llm
+        self.tester = tester
         self._threads: dict[str, threading.Thread] = {}
+        self._progress_lock = threading.Lock()
 
     # ---- persistence ----------------------------------------------------------------
 
@@ -127,61 +134,136 @@ class Generator:
             )
             self._save(project, run)
 
-        if background:
-            t = threading.Thread(target=self._execute, args=(project, run, graph), daemon=True)
-            self._threads[run.id] = t
-            t.start()
-        else:
-            self._execute(project, run, graph)
+        self._spawn(run, lambda: self._execute(project, run, graph), background)
         return run
 
     def _execute(self, project: Project, run: Run, graph: Graph) -> None:
         worktree = project.staging_dir / run.id
-        lock = threading.Lock()
-
-        def progress(msg: str) -> None:
-            with lock:
-                run.progress.append(msg)
-                self._save(project, run)
-
         try:
             project.staging_dir.mkdir(parents=True, exist_ok=True)
             git(project.app_dir, "worktree", "add", "-q", "-b", run.branch, str(worktree), "main")
-            progress(f"Staging worktree ready on branch {run.branch}")
-
-            result = self.llm.agent(
-                build_prompt(graph, run), cwd=worktree, schema=GEN_SCHEMA, system=SYSTEM, on_event=progress
-            )
-
-            git(worktree, "add", "-A")
-            files = [f for f in git(worktree, "diff", "--cached", "--name-only").splitlines() if f]
-            run.diff = git(worktree, "diff", "--cached", "--stat", "--patch", "--no-color")
-            run.files = files
-            run.summary = str(result.get("summary", ""))
-            run.result_nodes = [n for n in result.get("nodes", []) if isinstance(n, dict) and n.get("id") in run.scope]
-            owners = graph.owner_of()
-            run.out_of_scope = sorted(f for f in files if owners.get(f) and owners[f] not in run.scope)
-            run.check_errors = check_python(worktree, files)
-            run.status = "review"
+            self._progress(project, run, f"Staging worktree ready on branch {run.branch}")
+            self._generate_and_check(project, run, graph, build_prompt(graph, run))
         except Exception as exc:  # noqa: BLE001 - any failure ends the run visibly
-            run.status = "failed"
-            run.error = str(exc)
-            _cleanup(project, run)
-            with project.lock:
-                g = project.load()
-                if g.has(run.node_id):
-                    g.get(run.node_id).failed = True
-                    project.save(g)
+            self._fail(project, run, exc)
         finally:
             run.finished_at = time.time()
-            with lock:
+            self._save(project, run)
+
+    def _progress(self, project: Project, run: Run, msg: str) -> None:
+        with self._progress_lock:
+            run.progress.append(msg)
+            self._save(project, run)
+
+    def _generate_and_check(self, project: Project, run: Run, graph: Graph, prompt: str) -> None:
+        """One agent pass in the run's worktree, then stage, diff, syntax-check and test."""
+        worktree = project.staging_dir / run.id
+        result = self.llm.agent(
+            prompt, cwd=worktree, schema=GEN_SCHEMA, system=SYSTEM, on_event=lambda m: self._progress(project, run, m)
+        )
+        self._restage(project, run, graph)
+        run.summary = str(result.get("summary", "")) or run.summary
+        fresh = {n["id"]: n for n in result.get("nodes", []) if isinstance(n, dict) and n.get("id") in run.scope}
+        merged = {n["id"]: n for n in run.result_nodes}
+        for nid, item in fresh.items():
+            old = merged.get(nid, {})
+            files = sorted(set(old.get("files", [])) | set(item.get("files", [])))
+            merged[nid] = {**old, **item, "files": files}
+        run.result_nodes = list(merged.values())
+        run.check_errors = check_python(worktree, run.files)
+        self._run_tests(project, run)
+        run.status = "review"
+
+    def _restage(self, project: Project, run: Run, graph: Graph) -> None:
+        worktree = project.staging_dir / run.id
+        git(worktree, "add", "-A")
+        run.files = [f for f in git(worktree, "diff", "--cached", "--name-only", "main").splitlines() if f]
+        run.diff = git(worktree, "diff", "--cached", "--stat", "--patch", "--no-color", "main")
+        owners = graph.owner_of()
+        run.out_of_scope = sorted(f for f in run.files if owners.get(f) and owners[f] not in run.scope)
+
+    def _run_tests(self, project: Project, run: Run) -> None:
+        if self.tester is None:
+            return
+        self._progress(project, run, "Running the app's tests…")
+        run.tests = self.tester.run(
+            project.path, project.staging_dir / run.id, lambda m: self._progress(project, run, m)
+        )
+
+    def _fail(self, project: Project, run: Run, exc: Exception) -> None:
+        run.status = "failed"
+        run.error = str(exc)
+        _cleanup(project, run)
+        with project.lock:
+            g = project.load()
+            if g.has(run.node_id):
+                g.get(run.node_id).failed = True
+                project.save(g)
+
+    # ---- review actions ---------------------------------------------------------------
+
+    def _claim_review(self, project: Project, run_id: str, **changes) -> Run:
+        """Load a run awaiting review and atomically mark it busy (testing or running)."""
+        with project.lock:
+            run = self.get_run(project, run_id)
+            if run.status != "review" or run.testing:
+                raise ValueError(f"run {run_id} is {'testing' if run.testing else run.status}, not awaiting review")
+            for k, v in changes.items():
+                setattr(run, k, v)
+            self._save(project, run)
+            return run
+
+    def retest(self, project: Project, run_id: str, *, background: bool = True) -> Run:
+        """Re-run the app's tests on a run awaiting review."""
+        if self.tester is None:
+            raise ValueError("testing is disabled")
+        run = self._claim_review(project, run_id, testing=True)
+
+        def work() -> None:
+            try:
+                self._run_tests(project, run)
+            finally:
+                run.testing = False
                 self._save(project, run)
+
+        self._spawn(run, work, background)
+        return run
+
+    def fix(self, project: Project, run_id: str, *, background: bool = True) -> Run:
+        """Send failing test / syntax output back to Claude Code to repair the staged code."""
+        run = self.get_run(project, run_id)
+        problems = _problems(run)
+        if not problems:
+            raise ValueError("nothing to fix: tests pass and syntax checks are clean")
+        run = self._claim_review(project, run_id, status="running", fix_attempts=run.fix_attempts + 1)
+        graph = project.load()
+
+        def work() -> None:
+            try:
+                self._progress(project, run, f"Fix attempt {run.fix_attempts}: sending failures to Claude Code")
+                self._generate_and_check(project, run, graph, build_fix_prompt(graph, run, problems))
+            except Exception as exc:  # noqa: BLE001
+                self._fail(project, run, exc)
+            finally:
+                run.finished_at = time.time()
+                self._save(project, run)
+
+        self._spawn(run, work, background)
+        return run
+
+    def _spawn(self, run: Run, work, background: bool) -> None:
+        if background:
+            t = threading.Thread(target=work, daemon=True)
+            self._threads[run.id] = t
+            t.start()
+        else:
+            work()
 
     def accept(self, project: Project, run_id: str) -> Run:
         with project.lock:
             run = self.get_run(project, run_id)
-            if run.status != "review":
-                raise ValueError(f"run {run_id} is {run.status}, not awaiting review")
+            if run.status != "review" or run.testing:
+                raise ValueError(f"run {run_id} is {'testing' if run.testing else run.status}, not awaiting review")
             worktree = project.staging_dir / run.id
             if run.files:
                 git(worktree, "commit", "-q", "-m", f"graphgen: generate {run.node_id}\n\nrun {run.id}")
@@ -221,8 +303,8 @@ class Generator:
     def reject(self, project: Project, run_id: str) -> Run:
         with project.lock:
             run = self.get_run(project, run_id)
-            if run.status != "review":
-                raise ValueError(f"run {run_id} is {run.status}, not awaiting review")
+            if run.status != "review" or run.testing:
+                raise ValueError(f"run {run_id} is {'testing' if run.testing else run.status}, not awaiting review")
             run.status = "rejected"
             _cleanup(project, run)
             self._save(project, run)
@@ -318,9 +400,35 @@ Instructions:
 3. Start every file you create with a comment naming the deepest node it implements, e.g. `# graphgen-node: {target_node.id}`.
 4. Create app/main.py, requirements.txt and shared app/core/ modules if they are missing and the scope needs them.
 5. Add or update pytest tests under tests/ for the behaviour in scope.
-6. You cannot run commands; write code carefully so it imports and runs.
+6. You cannot run commands; write code carefully so it imports and runs. After you finish, graphgen
+   installs requirements.txt in a fresh virtualenv and runs `python -m pytest tests` from the repository root.
 
 When done, report for EACH node id in SCOPE_IDS: the files (relative paths) that implement it, and its
 contract: the functions, classes, endpoints and data types other nodes may rely on, in a few lines.
 Also give a 1-3 sentence summary of what changed.
+"""
+
+
+def _problems(run: Run) -> str:
+    parts = []
+    if run.check_errors:
+        parts.append("Syntax check failures:\n" + "\n".join(run.check_errors))
+    if run.tests and run.tests.status in ("failed", "error"):
+        parts.append(f"pytest result: {run.tests.summary}\n\n{run.tests.output}")
+    return "\n\n".join(parts)
+
+
+def build_fix_prompt(graph: Graph, run: Run, problems: str) -> str:
+    """The original generation brief plus the failures to repair, for a follow-up pass in the same worktree."""
+    return f"""{build_prompt(graph, run)}
+
+FOLLOW-UP PASS: you already generated code for this scope in the current directory (files changed so far:
+{", ".join(run.files) or "none"}). graphgen then checked it and found problems:
+
+{problems}
+
+Fix the code so the tests pass. Read the failing tests and the code they exercise first. If a test
+itself is wrong about the specs above, fix the test instead, and say so in the summary. If the failure is
+an environment issue (e.g. a missing package), add it to requirements.txt. Keep changes minimal and in scope.
+Report files and contracts for every node in SCOPE_IDS again, as before.
 """

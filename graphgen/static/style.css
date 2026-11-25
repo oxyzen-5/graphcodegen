@@ -121,3 +121,17 @@ h2 { font-size: 15px; margin: 24px 0 10px; color: var(--quiet); font-weight: 600
 .diff .file { font-weight: 700; margin-top: 8px; }
 
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 16px; border-radius: 8px; max-width: 90vw; z-index: 10; }
+
+/* links editor */
+.chip-x { border: 0; background: none; padding: 0 0 0 4px; color: var(--quiet); line-height: 1; }
+.chip-x:hover:not(:disabled) { color: var(--failed); }
+.link-picker { font: inherit; font-size: 12px; color: var(--quiet); background: var(--panel); border: 1px dashed var(--line); border-radius: 999px; padding: 1px 6px; max-width: 160px; }
+
+/* review-time test results */
+.tests { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; display: grid; gap: 6px; }
+.tests.t-passed { border-color: var(--generated); }
+.tests.t-failed, .tests.t-error { border-color: var(--failed); }
+.pill.t-passed { color: var(--generated); border-color: var(--generated); }
+.pill.t-failed, .pill.t-error { color: var(--failed); border-color: var(--failed); }
+.pill.t-skipped { color: var(--draft); border-color: var(--draft); }
+.testout { max-height: 320px; overflow: auto; font-size: 12px; margin: 6px 0 0; white-space: pre-wrap; }

@@ -15,9 +15,10 @@ from pydantic import BaseModel, Field
 
 from .generator import ActiveRunError, Generator
 from .llm import LLM
-from .models import Graph
+from .models import Graph, Link
 from .planner import expand_node, plan_app
 from .store import Project, Workspace
+from .testrun import TestRunner
 
 STATIC = Path(__file__).parent / "static"
 
@@ -63,6 +64,8 @@ class NewProject(BaseModel):
 class NodePatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=120)
     spec: str | None = Field(default=None, max_length=8000)
+    # Full replacement of the node's "uses" links when given.
+    links: list[Link] | None = Field(default=None, max_length=50)
 
 
 class NewNode(BaseModel):
@@ -87,10 +90,27 @@ def graph_view(graph: Graph) -> dict:
     return {"project": graph.project.model_dump(), "root": graph.root, "nodes": nodes}
 
 
-def create_app(workspace: Workspace, llm: LLM, *, background: bool = True) -> FastAPI:
+def validate_links(graph: Graph, node_id: str, links: list[Link]) -> list[Link]:
+    """Dedupe, and reject links to missing nodes or to the node itself."""
+    out: list[Link] = []
+    seen: set[str] = set()
+    for link in links:
+        if link.to == node_id:
+            raise HTTPException(400, "a node cannot use itself")
+        if not graph.has(link.to):
+            raise HTTPException(400, f"no node {link.to!r} to link to")
+        if link.to not in seen:
+            seen.add(link.to)
+            out.append(Link(to=link.to, kind=link.kind.strip() or "uses"))
+    return out
+
+
+def create_app(
+    workspace: Workspace, llm: LLM, *, background: bool = True, tester: TestRunner | None = None
+) -> FastAPI:
     app = FastAPI(title="graphgen", docs_url="/api/docs")
     jobs = Jobs()
-    generator = Generator(llm)
+    generator = Generator(llm, tester)
 
     def project_or_404(slug: str) -> Project:
         try:
@@ -138,9 +158,11 @@ def create_app(workspace: Workspace, llm: LLM, *, background: bool = True) -> Fa
                 node.title = body.title.strip()
             if body.spec is not None:
                 node.spec = body.spec
+            if body.links is not None:
+                node.links = validate_links(graph, node.id, body.links)
             node.failed = False
             project.save(graph)
-            return {"id": node.id, "status": node.status()}
+            return {"id": node.id, "status": node.status(), "links": [link.model_dump() for link in node.links]}
 
     @app.post("/api/projects/{slug}/nodes", status_code=201)
     def add_node(slug: str, body: NewNode) -> dict:
@@ -200,15 +222,21 @@ def create_app(workspace: Workspace, llm: LLM, *, background: bool = True) -> Fa
     @app.post("/api/projects/{slug}/runs/{run_id}/{action}")
     def decide(slug: str, run_id: str, action: str) -> dict:
         project = project_or_404(slug)
-        if action not in ("accept", "reject"):
+        actions = {
+            "accept": lambda: generator.accept(project, run_id),
+            "reject": lambda: generator.reject(project, run_id),
+            "retest": lambda: generator.retest(project, run_id, background=background),
+            "fix": lambda: generator.fix(project, run_id, background=background),
+        }
+        if action not in actions:
             raise HTTPException(404, "unknown action")
         try:
-            run = generator.accept(project, run_id) if action == "accept" else generator.reject(project, run_id)
+            run = actions[action]()
         except KeyError:
             raise HTTPException(404, f"no run {run_id!r}") from None
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
-        return run.model_dump(exclude={"diff"})
+        return generator.get_run(project, run.id).model_dump()
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str) -> dict:
