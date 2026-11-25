@@ -215,7 +215,7 @@ function renderCanvas() {
   stage.replaceChildren(toolbar, el("div", { class: "cv-wrap" }, board, infoCard(node)));
   main.append(legend, el("div", { class: "cv-below" }, inspector, checksPanel));
   cs.refit = fit;
-  if (cs.focusEditor && !isFullscreen()) {
+  if (cs.focusEditor) {
     cs.focusEditor = false;
     requestAnimationFrame(focusEditor);
   }
@@ -350,7 +350,9 @@ function toggleMaximize() {
 async function toggleFullscreen() {
   try {
     if (isFullscreen()) await document.exitFullscreen();
-    else await document.getElementById("cv-stage").requestFullscreen();
+    // The whole page goes full screen and CSS lays the graph over it, so the review panel, its button
+    // and toasts (which live outside the graph) stay visible above it.
+    else await document.documentElement.requestFullscreen();
   } catch (err) {
     toast(`Full screen is not available here: ${err.message}`);
   }
@@ -358,6 +360,7 @@ async function toggleFullscreen() {
 
 // Entering or leaving full screen resizes the board: update the button and fit the graph.
 document.addEventListener("fullscreenchange", () => {
+  document.body.classList.toggle("cv-fs", isFullscreen());
   if (state.view !== "canvas" || !document.getElementById("cv-stage")) return;
   renderCanvas();
   requestAnimationFrame(() => state.canvas && state.canvas.refit && state.canvas.refit());
@@ -370,8 +373,16 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "m" || e.key === "M") { e.preventDefault(); if (!isFullscreen()) toggleMaximize(); }
 });
 
-// Floating summary of the selected node, for when the editor below the board is out of view.
+// Floating card for the selected node in maximize / full screen: a summary, or the full editor in place.
 function infoCard(node) {
+  const cs = canvasState();
+  if (cs.cardEditing) {
+    return el("div", { class: "cv-info editing" },
+      focusPanel(node),
+      el("div", { class: "row" },
+        el("button", { class: "primary", onclick: () => { cs.cardEditing = false; renderCanvas(); } }, "Done"),
+        el("span", { class: "muted" }, "Changes save as you type")));
+  }
   const owned = node.owns.length ? `${node.owns.length} file${node.owns.length === 1 ? "" : "s"}` : "no files yet";
   return el("div", { class: "cv-info" },
     el("div", { class: "row" }, el("strong", {}, node.title), el("span", { class: "spacer" }), statusPill(node.status)),
@@ -382,17 +393,16 @@ function infoCard(node) {
       el("button", { onclick: () => go(state.slug, node.id, "cards") }, "Open in cards")));
 }
 
-// Leaving full screen or maximize re-renders the canvas, so the editor is focused after that render.
+// Edit in place: the card becomes the node editor, staying in full screen / maximize.
 function editSelected() {
   const cs = canvasState();
+  cs.cardEditing = true;
   cs.focusEditor = true;
-  cs.max = false;
-  if (isFullscreen()) document.exitFullscreen().catch(() => renderCanvas());  // fullscreenchange re-renders
-  else renderCanvas();
+  renderCanvas();
 }
 
 function focusEditor() {
-  const target = document.querySelector(".cv-inspector textarea");
+  const target = document.querySelector(".cv-info.editing textarea") || document.querySelector(".cv-inspector textarea");
   if (!target) return;
   target.scrollIntoView({ behavior: "smooth", block: "center" });
   target.focus({ preventScroll: true });

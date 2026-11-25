@@ -9,7 +9,8 @@ Design an app as a drill-down graph of plain-language nodes, then generate code 
    Switch to **Canvas** (top right) to see the whole graph: subnodes left to right, "uses" links as dashed
    arrows, collapse/expand, pan and zoom, live checks (empty specs, link cycles, failed nodes) and Mermaid export.
    **Maximize** (key M) gives the graph the whole browser window; **Full screen** (key F, Esc to leave) fills the
-   screen. Both show the selected node in a card; its **Edit** button jumps back to the editor.
+   screen. Both show the selected node in a card; **Edit** turns the card into the full node editor in place, so you
+   can edit, link and generate without leaving full screen. The review panel and messages show on top of the graph.
 5. Review the diff and the app's test results. **Fix with Claude** sends failing tests back for another pass;
    **Accept** merges it into the app's git repo, **Reject** discards it.
 
