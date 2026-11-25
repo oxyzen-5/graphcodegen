@@ -152,7 +152,8 @@ async function renderHome() {
     } catch (err) {
       toast(`Planning failed: ${err.message}`);
       create.disabled = false;
-      renderHome();
+      // Keep what was typed when the form is still on screen (the request failed before the busy view).
+      if (!document.body.contains(create)) renderHome();
     }
   });
 
@@ -170,7 +171,7 @@ async function renderHome() {
     } catch (err) {
       toast(`Import failed: ${err.message}`);
       imp.disabled = false;
-      renderHome();
+      if (!document.body.contains(imp)) renderHome();
     }
   });
 

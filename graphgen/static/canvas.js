@@ -202,7 +202,7 @@ function renderCanvas() {
     el("div", { class: "cv-below" }, inspector, checksPanel));
   if (!cs.fitted) {
     cs.fitted = true;
-    requestAnimationFrame(fit);
+    requestAnimationFrame(() => firstView(board, pos, cs, apply));
   }
 }
 
@@ -308,6 +308,19 @@ function fitView(board, pos, cs, apply) {
   cs.k = Math.max(CV.MIN_K, Math.min(1.2, (r.width - 40) / w, (r.height - 40) / h));
   cs.x = (r.width - w * cs.k) / 2;
   cs.y = (r.height - h * cs.k) / 2;
+  apply();
+}
+
+// Fit small graphs; for big ones keep text readable and start at the root instead (Fit shows all).
+const READABLE_K = 0.75;
+function firstView(board, pos, cs, apply) {
+  fitView(board, pos, cs, apply);
+  if (cs.k >= READABLE_K) return;
+  const r = board.getBoundingClientRect();
+  const root = pos[state.graph.root];
+  cs.k = READABLE_K;
+  cs.x = 24;
+  cs.y = r.height / 2 - (root.y + CV.H / 2) * cs.k;
   apply();
 }
 
