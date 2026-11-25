@@ -180,7 +180,10 @@ class Generator:
         run.files = [f for f in git(worktree, "diff", "--cached", "--name-only", "main").splitlines() if f]
         run.diff = git(worktree, "diff", "--cached", "--stat", "--patch", "--no-color", "main")
         owners = graph.owner_of()
-        run.out_of_scope = sorted(f for f in run.files if owners.get(f) and owners[f] not in run.scope)
+        # Test files are shared per feature and every run is asked to add tests, so they are not flagged.
+        run.out_of_scope = sorted(
+            f for f in run.files if owners.get(f) and owners[f] not in run.scope and not f.startswith("tests/")
+        )
 
     def _run_tests(self, project: Project, run: Run) -> None:
         if self.tester is None:
@@ -401,7 +404,8 @@ Instructions:
 4. Create app/main.py, requirements.txt and shared app/core/ modules if they are missing and the scope needs them.
 5. Add or update pytest tests under tests/ for the behaviour in scope.
 6. You cannot run commands; write code carefully so it imports and runs. After you finish, graphgen
-   installs requirements.txt in a fresh virtualenv and runs `python -m pytest tests` from the repository root.
+   installs requirements.txt in a fresh virtualenv and runs `python -m pytest tests` from the repository root,
+   then shows the results to the reviewer, so do not mention in the summary that tests were not run.
 
 When done, report for EACH node id in SCOPE_IDS: the files (relative paths) that implement it, and its
 contract: the functions, classes, endpoints and data types other nodes may rely on, in a few lines.

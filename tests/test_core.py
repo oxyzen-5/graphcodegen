@@ -140,3 +140,29 @@ def test_to_mermaid():
     assert '    n2["Create #quot;task#quot;"]:::draft' in text
     assert "    n0 --> n1" in text and "    n1 --> n2" in text
     assert "    n2 -. calls .-> n0" in text
+
+
+def test_claude_cmd_excludes_user_settings():
+    from graphgen.llm import ClaudeCodeLLM
+
+    cmd = ClaudeCodeLLM(binary="claude")._base_cmd({"type": "object"}, None)
+    assert cmd[cmd.index("--setting-sources") + 1] == "project,local"
+
+
+def test_shared_test_files_are_not_flagged_out_of_scope(ws: Workspace):
+    project = ws.create_project("Demo", "items app")
+    plan_app(project, FakeLLM())
+    graph = project.load()
+    graph.get("app.items").owns = ["tests/test_items.py", "app/app/storage.py"]
+    project.save(graph)
+
+    def agent(prompt, cwd, emit):
+        (cwd / "tests").mkdir(exist_ok=True)
+        (cwd / "tests/test_items.py").write_text("def test_x():\n    pass\n")
+        (cwd / "app/app").mkdir(parents=True, exist_ok=True)
+        (cwd / "app/app/storage.py").write_text("x = 1\n")
+        return {"nodes": [], "summary": "s"}
+
+    gen = Generator(FakeLLM(agent_fn=agent))
+    run = gen.get_run(project, gen.start(project, "app.storage", background=False).id)
+    assert run.out_of_scope == ["app/app/storage.py"]

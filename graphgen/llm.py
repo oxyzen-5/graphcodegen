@@ -42,7 +42,12 @@ class ClaudeCodeLLM:
         self.timeout = timeout
 
     def _base_cmd(self, schema: dict, system: str | None) -> list[str]:
-        cmd = [self.binary, "-p", "--no-session-persistence", "--json-schema", json.dumps(schema)]
+        # project,local only: keep the user's personal ~/.claude settings and CLAUDE.md (their own
+        # habits, hooks, skills) out of planning and generation runs. Login still works.
+        cmd = [
+            self.binary, "-p", "--no-session-persistence", "--setting-sources", "project,local",
+            "--json-schema", json.dumps(schema),
+        ]  # fmt: skip
         if self.model:
             cmd += ["--model", self.model]
         if system:
