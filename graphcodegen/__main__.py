@@ -1,4 +1,4 @@
-"""graphcodegen CLI: `python -m graphcodegen serve`."""
+"""graphcodegen CLI: `graphcodegen serve` (the web UI) and `graphcodegen check` (is this machine ready?)."""
 
 from __future__ import annotations
 
@@ -31,7 +31,14 @@ def main(argv: list[str] | None = None) -> None:
     )
     serve.add_argument("--fake-llm", action="store_true", help="offline demo mode: no Claude calls")
     serve.add_argument("--no-tests", action="store_true", help="do not run the generated app's pytest during review")
+    check = sub.add_parser("check", help="check this machine is ready: Python, git, Claude Code installed and logged in")
+    check.add_argument("--offline", action="store_true", help="skip the test call to Claude")
     args = parser.parse_args(argv)
+
+    if args.command == "check":
+        from .check import main as run_check
+
+        raise SystemExit(run_check(call_claude=not args.offline))
 
     import uvicorn
 

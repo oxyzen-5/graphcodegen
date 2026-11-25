@@ -16,22 +16,55 @@ Design an app as a drill-down graph of plain-language nodes, then generate code 
 
 Design: [RFC 0001](docs/rfc/0001-graph-code-generator.md). This is the Phase 1 core loop MVP.
 
-## Run
+## Setup (new machine)
 
-Requires Python 3.10+, git, and the [Claude Code](https://claude.com/claude-code) CLI logged in (`claude` on PATH).
-graphcodegen calls `claude -p` headless, so it uses your existing Claude Code login.
+graphcodegen runs on your computer and uses **your own Claude Code login**: it starts the `claude` command
+in the background, so there is no API key to configure. Tested on Linux; macOS should work the same; on Windows,
+use WSL.
+
+**1. Install the prerequisites**
+
+- Python 3.10 or newer, with `venv` (on Debian/Ubuntu: `sudo apt install python3-venv`) or `pip install virtualenv`.
+- git.
+- Claude Code: `curl -fsSL https://claude.ai/install.sh | bash` (or see https://claude.com/claude-code).
+
+**2. Log in to Claude Code once**
 
 ```sh
-virtualenv ~/.venvs/graphcodegen            # or: python3 -m venv ~/.venvs/graphcodegen
-~/.venvs/graphcodegen/bin/pip install -e ".[dev]"
-~/.venvs/graphcodegen/bin/python -m graphcodegen serve      # http://127.0.0.1:8765
+claude          # opens Claude Code; type /login and follow the browser sign-in, then /exit
 ```
+
+**3. Install graphcodegen** (from the folder that contains this README)
+
+```sh
+python3 -m venv ~/.venvs/graphcodegen          # or: virtualenv ~/.venvs/graphcodegen
+~/.venvs/graphcodegen/bin/pip install -e ".[dev]"
+```
+
+**4. Check everything is connected**
+
+```sh
+~/.venvs/graphcodegen/bin/graphcodegen check
+```
+
+It checks Python, git, virtualenv, that `claude` is installed, and makes one tiny Claude call to confirm the login.
+Every line should show ✓; anything marked ✗ comes with the fix.
+
+**5. Run it**
+
+```sh
+~/.venvs/graphcodegen/bin/graphcodegen serve   # then open http://127.0.0.1:8765
+```
+
+Usage counts against the Claude account `claude` is logged in to (plan limits apply as in Claude Code).
 
 Options: `--port`, `--home` (workspace, default `~/.graphcodegen`), `--fake-llm` (offline demo, no Claude calls),
 `--no-tests` (skip running the generated app's tests).
-Environment: `GRAPHCODEGEN_MODEL` (passed to `claude --model`), `GRAPHCODEGEN_CLAUDE_BIN`, `GRAPHCODEGEN_HOME`, `GRAPHCODEGEN_NO_TESTS=1`.
+Environment: `GRAPHCODEGEN_MODEL` (passed to `claude --model`), `GRAPHCODEGEN_CLAUDE_BIN` (path to `claude` if it
+is not on PATH), `GRAPHCODEGEN_HOME`, `GRAPHCODEGEN_NO_TESTS=1`.
 
-Generated apps live in `~/.graphcodegen/projects/<slug>/app/`, each its own git repo with one commit per accepted generation.
+Generated apps live in `~/.graphcodegen/projects/<slug>/app/`, each its own git repo with one commit per accepted
+generation. The top node of each app shows the exact folder.
 
 ## How generation works
 

@@ -166,3 +166,12 @@ def test_shared_test_files_are_not_flagged_out_of_scope(ws: Workspace):
     gen = Generator(FakeLLM(agent_fn=agent))
     run = gen.get_run(project, gen.start(project, "app.storage", background=False).id)
     assert run.out_of_scope == ["app/app/storage.py"]
+
+
+def test_check_reports_missing_claude(monkeypatch, capsys):
+    from graphcodegen import check
+
+    monkeypatch.setenv("GRAPHCODEGEN_CLAUDE_BIN", "/nonexistent/claude")
+    assert check.main(call_claude=False) == 1
+    out = capsys.readouterr().out
+    assert "✗ Claude Code CLI: not found" in out and "install.sh" in out
