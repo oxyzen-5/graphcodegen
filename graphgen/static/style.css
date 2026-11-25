@@ -187,3 +187,10 @@ svg.cv.panning { cursor: grabbing; }
 .cv-checks li a { color: var(--ink); }
 .cv-checks li a:hover { color: var(--accent); }
 @media (max-width: 900px) { .cv-below { grid-template-columns: 1fr; } .cv-hint { display: none; } }
+
+/* hand edits */
+.hand { font-size: 12px; color: var(--hunk); }
+.hand-box { border: 1px dashed var(--hunk); border-radius: 8px; padding: 10px; display: grid; gap: 8px; font-size: 13px; }
+.cv-hand { font: 13px system-ui, sans-serif; fill: var(--hunk); }
+.cv-checks li.info::marker { color: var(--hunk); }
+.blocked { border: 1px solid var(--stale); border-radius: 8px; padding: 8px 10px; margin: 8px 0; display: grid; gap: 6px; font-size: 13px; }

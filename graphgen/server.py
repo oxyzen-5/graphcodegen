@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .generator import ActiveRunError, Generator
+from .handedits import apply_spec, hand_edited, propose_spec
 from .llm import LLM
 from .models import Graph, Link
 from .planner import expand_node, plan_app
@@ -31,13 +32,17 @@ class Jobs:
         self._lock = threading.Lock()
 
     def start(self, kind: str, fn: Callable[[], object], *, background: bool = True) -> dict:
-        job = {"id": uuid.uuid4().hex[:12], "kind": kind, "status": "running", "error": None, "started": time.time()}
+        job = {
+            "id": uuid.uuid4().hex[:12], "kind": kind, "status": "running", "error": None, "result": None,
+            "started": time.time(),
+        }  # fmt: skip
         with self._lock:
             self._jobs[job["id"]] = job
 
         def run() -> None:
             try:
-                fn()
+                result = fn()
+                job["result"] = result if isinstance(result, dict) else None
                 job["status"] = "done"
             except Exception as exc:  # noqa: BLE001
                 job["status"] = "failed"
@@ -68,14 +73,19 @@ class NodePatch(BaseModel):
     links: list[Link] | None = Field(default=None, max_length=50)
 
 
+class SpecUpdate(BaseModel):
+    spec: str = Field(min_length=1, max_length=8000)
+
+
 class NewNode(BaseModel):
     parent: str
     title: str = Field(min_length=1, max_length=120)
     spec: str = Field(default="", max_length=8000)
 
 
-def graph_view(graph: Graph) -> dict:
+def graph_view(graph: Graph, hand: dict[str, list[str]] | None = None) -> dict:
     """Graph JSON plus derived status fields for the UI."""
+    hand = hand or {}
     statuses = {n.id: n.status() for n in graph.nodes}
     nodes = []
     for n in graph.nodes:
@@ -85,6 +95,7 @@ def graph_view(graph: Graph) -> dict:
                 **n.model_dump(),
                 "status": statuses[n.id],
                 "pending_below": sum(1 for d in below if statuses[d] != "generated"),
+                "hand_edited": hand.get(n.id, []),
             }
         )
     return {"project": graph.project.model_dump(), "root": graph.root, "nodes": nodes}
@@ -143,7 +154,8 @@ def create_app(
     def get_project(slug: str) -> dict:
         project = project_or_404(slug)
         with project.lock:
-            view = graph_view(project.load())
+            graph = project.load()
+            view = graph_view(graph, hand_edited(graph, project.app_dir))
         active = generator.active_run(project)
         view["active_run"] = active.model_dump() if active else None
         return view
@@ -201,6 +213,23 @@ def create_app(
         with project.lock:
             node_or_404(project.load(), node_id)
         return {"job": jobs.start("expand", lambda: expand_node(project, node_id, llm), background=background)}
+
+    @app.post("/api/projects/{slug}/nodes/{node_id}/spec-from-code")
+    def spec_from_code(slug: str, node_id: str) -> dict:
+        """Start a job asking Claude for a spec that describes the node's hand edits."""
+        project = project_or_404(slug)
+        with project.lock:
+            node_or_404(project.load(), node_id)
+        return {"job": jobs.start("spec", lambda: propose_spec(project, node_id, llm), background=background)}
+
+    @app.post("/api/projects/{slug}/nodes/{node_id}/adopt-spec")
+    def adopt_spec(slug: str, node_id: str, body: SpecUpdate) -> dict:
+        """Use a spec that describes the current code: acknowledges the node's hand edits."""
+        project = project_or_404(slug)
+        with project.lock:
+            node_or_404(project.load(), node_id)
+            graph = apply_spec(project, node_id, body.spec)
+            return {"id": node_id, "status": graph.get(node_id).status()}
 
     @app.post("/api/projects/{slug}/nodes/{node_id}/generate", status_code=202)
     def generate(slug: str, node_id: str) -> dict:

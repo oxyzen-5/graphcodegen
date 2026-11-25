@@ -16,6 +16,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from .handedits import commit_hand_edits, hand_edited
 from .llm import LLM
 from .models import Graph
 from .store import GitError, Project, git, write_json
@@ -41,8 +42,18 @@ GEN_SCHEMA = {
             },
         },
         "summary": {"type": "string"},
+        "blocked_by": {
+            "type": "array",
+            "description": "nodes outside scope whose code causes failures you could not fix in scope",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "reason": {"type": "string"}},
+                "required": ["id", "reason"],
+                "additionalProperties": False,
+            },
+        },
     },
-    "required": ["nodes", "summary"],
+    "required": ["nodes", "summary", "blocked_by"],
     "additionalProperties": False,
 }
 
@@ -77,6 +88,11 @@ class Run(BaseModel):
     tests: TestResult | None = None
     testing: bool = False
     fix_attempts: int = 0
+    # node id -> its files that were edited by hand (at run start); and those this run changes.
+    hand_edited: dict[str, list[str]] = Field(default_factory=dict)
+    hand_touched: list[str] = Field(default_factory=list)
+    # Out-of-scope nodes the generator says cause failures it cannot fix in scope.
+    blocked_by: list[dict] = Field(default_factory=list)
 
     @property
     def branch(self) -> str:
@@ -125,12 +141,14 @@ class Generator:
                     f"run {active.id} for {active.node_id} is still {active.status}; accept or reject it first"
                 )
             graph = project.load()
+            commit_hand_edits(project.app_dir)
             scope_nodes = graph.subtree(node_id)
             run = Run(
                 id=time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6],
                 node_id=node_id,
                 scope=[n.id for n in scope_nodes],
                 spec_hashes={n.id: n.spec_hash() for n in scope_nodes},
+                hand_edited=hand_edited(graph, project.app_dir),
             )
             self._save(project, run)
 
@@ -163,6 +181,12 @@ class Generator:
         )
         self._restage(project, run, graph)
         run.summary = str(result.get("summary", "")) or run.summary
+        idx = graph.index()
+        run.blocked_by = [
+            {"id": b["id"], "title": idx[b["id"]].title, "reason": str(b.get("reason", ""))}
+            for b in result.get("blocked_by", []) or []
+            if isinstance(b, dict) and b.get("id") in idx and b["id"] not in run.scope
+        ]
         fresh = {n["id"]: n for n in result.get("nodes", []) if isinstance(n, dict) and n.get("id") in run.scope}
         merged = {n["id"]: n for n in run.result_nodes}
         for nid, item in fresh.items():
@@ -184,6 +208,8 @@ class Generator:
         run.out_of_scope = sorted(
             f for f in run.files if owners.get(f) and owners[f] not in run.scope and not f.startswith("tests/")
         )
+        hand = {f for files in run.hand_edited.values() for f in files}
+        run.hand_touched = sorted(f for f in run.files if f in hand)
 
     def _run_tests(self, project: Project, run: Run) -> None:
         if self.tester is None:
@@ -269,11 +295,22 @@ class Generator:
                 raise ValueError(f"run {run_id} is {'testing' if run.testing else run.status}, not awaiting review")
             worktree = project.staging_dir / run.id
             if run.files:
+                # Edits made in the app while this run waited for review land first, as a hand edit.
+                commit_hand_edits(project.app_dir)
                 git(worktree, "commit", "-q", "-m", f"graphgen: generate {run.node_id}\n\nrun {run.id}")
                 try:
                     git(project.app_dir, "merge", "-q", "--ff-only", run.branch)
                 except GitError:
-                    git(project.app_dir, "merge", "-q", "--no-edit", run.branch)
+                    try:
+                        git(project.app_dir, "merge", "-q", "--no-edit", run.branch)
+                    except GitError as exc:
+                        git(project.app_dir, "merge", "--abort", check=False)
+                        git(worktree, "reset", "-q", "--soft", "HEAD~1")
+                        conflicts = git(project.app_dir, "diff", "--name-only", "main", run.branch).split()
+                        raise ValueError(
+                            "the generated code conflicts with hand edits made in the app since this run started "
+                            f"({', '.join(conflicts[:5]) or exc}); reject it and generate again"
+                        ) from None
 
             graph = project.load()
             claimed: set[str] = set()
@@ -350,9 +387,12 @@ def build_prompt(graph: Graph, run: Run) -> str:
         uses = ", ".join(link.to for link in n.links) or "none"
         owns = ", ".join(n.owns) or "none yet"
         status = n.status()
+        hand = run.hand_edited.get(n.id)
         scope_lines.append(
             f"{indent}- id: {n.id}\n{indent}  title: {n.title}\n{indent}  status: {status}\n"
-            f"{indent}  uses: {uses}\n{indent}  owns: {owns}\n{indent}  spec: {' '.join(n.spec.split())}"
+            f"{indent}  uses: {uses}\n{indent}  owns: {owns}\n"
+            + (f"{indent}  edited by hand since generation: {', '.join(hand)}\n" if hand else "")
+            + f"{indent}  spec: {' '.join(n.spec.split())}"
         )
 
     external = []
@@ -367,6 +407,13 @@ def build_prompt(graph: Graph, run: Run) -> str:
     chain = "\n".join(f"- {a.id} ({a.title}): {a.spec}" for a in graph.ancestors(run.node_id)) or "- none (root)"
     other_owned = [f"- {path} -> {nid}" for path, nid in sorted(graph.owner_of().items()) if nid not in scope]
 
+    hand_note = ""
+    if any(run.hand_edited.get(i) for i in run.scope):
+        hand_note = (
+            "\nSome files in scope were edited by hand after generation (listed per node). Keep those edits: "
+            "change those files only where the spec requires it, and say in the summary which hand-edited files "
+            "you changed and why.\n"
+        )
     stale_note = ""
     if any(idx[i].status() == "stale" for i in run.scope):
         stale_note = (
@@ -390,7 +437,7 @@ Parent chain of the node in scope:
 NODE IN SCOPE: {target_node.id} ({target_node.title}) and its subnodes:
 {chr(10).join(scope_lines)}
 SCOPE_IDS: {", ".join(run.scope)}
-{stale_note}
+{stale_note}{hand_note}
 Nodes outside scope that the scope uses (read their files if you need details; do not change them):
 {chr(10).join(external) or "- none"}
 
@@ -409,7 +456,8 @@ Instructions:
 
 When done, report for EACH node id in SCOPE_IDS: the files (relative paths) that implement it, and its
 contract: the functions, classes, endpoints and data types other nodes may rely on, in a few lines.
-Also give a 1-3 sentence summary of what changed.
+Also give a 1-3 sentence summary of what changed. In blocked_by, list nodes outside scope whose code
+causes test failures you could not fix without changing their files (id and a short reason); else [].
 """
 
 
@@ -434,5 +482,7 @@ FOLLOW-UP PASS: you already generated code for this scope in the current directo
 Fix the code so the tests pass. Read the failing tests and the code they exercise first. If a test
 itself is wrong about the specs above, fix the test instead, and say so in the summary. If the failure is
 an environment issue (e.g. a missing package), add it to requirements.txt. Keep changes minimal and in scope.
+If a failure is caused by code that belongs to a node outside scope, do not change that code: list the
+node in blocked_by so the reviewer can regenerate it.
 Report files and contracts for every node in SCOPE_IDS again, as before.
 """

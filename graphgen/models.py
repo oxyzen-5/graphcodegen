@@ -40,6 +40,8 @@ class Node(BaseModel):
     # True once subnodes have been planned (planning is lazy below the first two levels).
     planned: bool = False
     failed: bool = False
+    # file -> sha of a hand-edit commit whose changes this node's spec already describes.
+    hand_ack: dict[str, str] = Field(default_factory=dict)
 
     def spec_hash(self) -> str:
         return hashlib.sha256(f"{self.title}\n{self.spec}".encode()).hexdigest()[:16]

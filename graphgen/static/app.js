@@ -7,6 +7,7 @@ const state = {
   nodeId: null,
   view: "cards", // or "canvas"
   canvas: null, // canvas pan/zoom/collapse state, see canvas.js
+  proposal: null, // spec proposed from hand edits: {node_id, files, spec, changed, explanation}
   graph: null,
   byId: {},
   runPoll: null,
@@ -271,11 +272,12 @@ function focusPanel(node) {
     : null;
   const owns = node.owns.length ? el("div", { class: "meta" }, `Owns: ${node.owns.join(", ")}`) : null;
   const links = linksEditor(node);
+  const hand = handEditedBox(node);
   const contract = node.contract ? el("details", { class: "meta" }, el("summary", {}, "Contract"), el("pre", {}, node.contract)) : null;
 
   return el("section", { class: "panel focus" },
     el("div", { class: "row" }, pill, below, el("span", { class: "spacer" }), saving),
-    title, spec, links,
+    title, spec, links, hand,
     el("div", { class: "row" }, gen, plan, replan),
     owns, contract);
 }
@@ -315,10 +317,56 @@ function card(node) {
       el("span", { class: "spacer" }), saving),
     title, spec,
     linksEditor(node),
+    node.hand_edited.length ? el("div", { class: "hand", title: node.hand_edited.join("\n") }, `✎ code edited by hand (${node.hand_edited.length} file${node.hand_edited.length === 1 ? "" : "s"})`) : null,
     el("div", { class: "actions" },
       el("button", { onclick: () => go(state.slug, node.id) }, deeper),
       el("button", { onclick: () => generate(node) }, "Generate"),
       del));
+}
+
+// Hand edits: files changed outside graphgen since generation, and a way to fold them into the text.
+function handEditedBox(node) {
+  const p = state.proposal && state.proposal.node_id === node.id ? state.proposal : null;
+  if (!node.hand_edited.length && !p) return null;
+  if (!p) {
+    return el("div", { class: "hand-box" },
+      el("div", {}, el("strong", {}, "✎ Code edited by hand: "), node.hand_edited.join(", ")),
+      el("div", { class: "meta" }, "Generate keeps these edits where the text allows. To make them part of this node, update its text from the code."),
+      el("div", { class: "row" }, el("button", { onclick: () => specFromCode(node) }, "Update text from code")));
+  }
+  const text = el("textarea", { value: p.spec, rows: "5", "aria-label": "Proposed text" });
+  return el("div", { class: "hand-box" },
+    el("strong", {}, p.changed ? "Proposed text that includes your hand edits" : "The hand edits don't change what this node does"),
+    p.explanation ? el("div", { class: "meta" }, p.explanation) : null,
+    text,
+    el("div", { class: "row" },
+      el("button", { class: "primary", onclick: () => adoptSpec(node, text.value) }, p.changed ? "Use this text" : "Mark edits as reviewed"),
+      el("button", { onclick: () => { state.proposal = null; renderProject(); } }, "Discard")));
+}
+
+async function specFromCode(node) {
+  try {
+    const res = await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/nodes/${encodeURIComponent(node.id)}/spec-from-code`);
+    const job = await waitJob(res.job, `Reading your edits to ${node.title}…`);
+    state.proposal = job.result;
+  } catch (err) {
+    toast(`Could not update the text: ${err.message}`);
+  }
+  await loadGraph(state.slug);
+  renderProject();
+}
+
+async function adoptSpec(node, spec) {
+  if (!spec.trim()) return toast("The text can't be empty.");
+  try {
+    await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/nodes/${encodeURIComponent(node.id)}/adopt-spec`, { spec });
+    state.proposal = null;
+    toast("Text updated; the hand edits are now part of this node.");
+  } catch (err) {
+    toast(err.message);
+  }
+  await loadGraph(state.slug);
+  renderProject();
 }
 
 // "uses" links: chips with a remove button, plus a picker over every other node in outline order.
@@ -491,7 +539,17 @@ function renderRun(run) {
     parts.push(el("div", { class: "error" }, `Syntax check failed:\n${run.check_errors.join("\n")}`));
   }
 
+  if (run.hand_touched && run.hand_touched.length) {
+    parts.push(el("div", { class: "warn" }, `Changes files you edited by hand: ${run.hand_touched.join(", ")}. Check the diff keeps your edits.`));
+  }
   if (run.tests || run.testing) parts.push(testsView(run));
+  if (run.status === "review" && run.blocked_by && run.blocked_by.length) {
+    parts.push(el("div", { class: "blocked" },
+      el("strong", {}, "Failures come from outside this node"),
+      ...run.blocked_by.map((b) => el("div", { class: "row" },
+        el("span", {}, `${b.title}: ${b.reason}`),
+        el("button", { onclick: () => rejectAndGenerate(run, b.id) }, `Reject and generate ${b.title}`)))));
+  }
 
   if (run.status === "review") {
     const broken = run.check_errors.length || (run.tests && ["failed", "error"].includes(run.tests.status));
@@ -536,6 +594,19 @@ function diffView(diff) {
     box.append(el("div", { class: cls }, line || " "));
   }
   return box;
+}
+
+async function rejectAndGenerate(run, nodeId) {
+  try {
+    await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/runs/${encodeURIComponent(run.id)}/reject`);
+    await loadGraph(state.slug);
+    const node = state.byId[nodeId];
+    if (!node) return toast("That node no longer exists.");
+    renderProject();
+    await generate(node);
+  } catch (err) {
+    toast(err.message);
+  }
 }
 
 async function decide(run, action) {

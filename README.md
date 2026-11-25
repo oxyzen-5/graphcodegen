@@ -41,6 +41,19 @@ Generated apps live in `~/.graphgen/projects/<slug>/app/`, each its own git repo
   `requirements.txt` changes. **Fix with Claude** runs a follow-up pass in the same worktree with the failure output,
   then re-tests; the diff stays one reviewable change.
 - Only one generation per project can be running or awaiting review at a time.
+- When tests fail because of code in a node outside scope, Claude names that node and review offers
+  **Reject and generate <node>**.
+
+## Hand edits
+
+You can edit the generated app in `~/.graphgen/projects/<slug>/app/` directly. graphgen treats any change it did
+not make as a hand edit: the node that owns the file shows **✎ code edited by hand** (cards, canvas and Checks).
+
+- Generate commits pending edits first (as `hand edit: …`), tells Claude which files were edited by hand and to
+  keep those edits, and review warns when a run changes a hand-edited file.
+- **Update text from code** asks Claude to rewrite the node's text so it describes your edits; review the proposal,
+  then **Use this text**. The edits are then part of the node, and regenerating keeps them.
+- If you edit a file while a run waits for review and the two conflict, Accept refuses; reject and generate again.
 
 ## Develop
 
@@ -49,4 +62,4 @@ Generated apps live in `~/.graphgen/projects/<slug>/app/`, each its own git repo
 ```
 
 Layout: `graphgen/models.py` (graph IR), `store.py` (workspace + git), `llm.py` (Claude Code runner + fake),
-`planner.py`, `generator.py`, `testrun.py` (review-time pytest), `targets.py` (stack conventions), `server.py` (API), `static/` (UI: `app.js` cards view, `canvas.js` SVG canvas).
+`planner.py`, `generator.py`, `testrun.py` (review-time pytest), `handedits.py` (hand-edit tracking and spec sync), `targets.py` (stack conventions), `server.py` (API), `static/` (UI: `app.js` cards view, `canvas.js` SVG canvas).

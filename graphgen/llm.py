@@ -167,6 +167,9 @@ class FakeLLM:
 
 
 def default_fake_structured(prompt: str, schema: dict) -> dict:
+    if "explanation" in schema.get("properties", {}):
+        return {"spec": "Spec rewritten offline to include the hand edits.", "changed": True,
+                "explanation": "Fake explanation of the hand edits."}
     if "children" in schema.get("properties", {}) and "nodes" not in schema.get("properties", {}):
         return {
             "children": [

@@ -71,6 +71,7 @@ function graphChecks() {
   for (const n of outlineOrder()) {
     if (n.status === "failed") out.push({ id: n.id, level: "error", msg: `${n.title}: last generation failed` });
     if (!n.spec.trim()) out.push({ id: n.id, level: "warn", msg: `${n.title}: no text yet, so Generate has nothing to go on` });
+    if (n.hand_edited.length) out.push({ id: n.id, level: "info", msg: `${n.title}: code edited by hand; update its text from the code` });
   }
   // Cycles among "uses" links make generation order and contracts ambiguous.
   const color = {};
@@ -106,7 +107,9 @@ function renderCanvas() {
   renderCrumbs();
   const main = document.getElementById("main");
   const checks = graphChecks();
-  const flagged = new Map(checks.map((c) => [c.id, c.level]));
+  const rank = { info: 0, warn: 1, error: 2 };
+  const flagged = new Map();
+  for (const c of checks) if (!flagged.has(c.id) || rank[c.level] > rank[flagged.get(c.id)]) flagged.set(c.id, c.level);
   const pos = layoutTree(cs.collapsed);
 
   const world = svg("g", { class: "cv-world" });
@@ -221,7 +224,8 @@ function nodeShape(n, p, cs, flag) {
     svg("rect", { class: "cv-stripe", width: "5", height: CV.H - 16, x: "6", y: "8", rx: "2" }),
     svg("text", { class: "cv-title", x: "18", y: "24" }, trunc(n.title, 24)),
     svg("text", { class: "cv-sub", x: "18", y: "43" }, subText(n)));
-  if (flag) g.append(svg("text", { class: `cv-flag ${flag}`, x: CV.W - 14, y: "22", "text-anchor": "middle" }, "!"));
+  if (flag && flag !== "info") g.append(svg("text", { class: `cv-flag ${flag}`, x: CV.W - 14, y: "22", "text-anchor": "middle" }, "!"));
+  if (n.hand_edited.length) g.append(svg("text", { class: "cv-hand", x: CV.W - (flag && flag !== "info" ? 30 : 14), y: "22", "text-anchor": "middle" }, "✎"));
   if (n.pending_below) g.append(svg("text", { class: "cv-below-count", x: CV.W - 14, y: "45", "text-anchor": "end" }, `${n.pending_below}↓`));
 
   const kids = n.children.filter((c) => state.byId[c]);
