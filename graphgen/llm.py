@@ -21,6 +21,8 @@ ProgressFn = Callable[[str], None]
 
 # File tools only: generation may read and write inside its worktree but never run commands.
 AGENT_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
+# Read-only tools, for scanning existing code.
+READ_TOOLS = ["Read", "Glob", "Grep"]
 
 
 class LLMError(RuntimeError):
@@ -31,7 +33,8 @@ class LLM(Protocol):
     def structured(self, prompt: str, schema: dict, *, system: str | None = None) -> dict: ...
 
     def agent(
-        self, prompt: str, *, cwd: Path, schema: dict, system: str | None = None, on_event: ProgressFn | None = None
+        self, prompt: str, *, cwd: Path, schema: dict, system: str | None = None, on_event: ProgressFn | None = None,
+        tools: list[str] | None = None,
     ) -> dict: ...
 
 
@@ -84,13 +87,14 @@ class ClaudeCodeLLM:
         return self._extract(final)
 
     def agent(
-        self, prompt: str, *, cwd: Path, schema: dict, system: str | None = None, on_event: ProgressFn | None = None
+        self, prompt: str, *, cwd: Path, schema: dict, system: str | None = None, on_event: ProgressFn | None = None,
+        tools: list[str] | None = None,
     ) -> dict:
-        tools = ",".join(AGENT_TOOLS)
+        names = ",".join(tools or AGENT_TOOLS)
         cmd = self._base_cmd(schema, system) + [
             "--output-format", "stream-json", "--verbose",
-            "--tools", tools, "--allowedTools", tools,
-            "--permission-mode", "acceptEdits",
+            "--tools", names, "--allowedTools", names,
+            "--permission-mode", "acceptEdits" if any(t in ("Write", "Edit") for t in tools or AGENT_TOOLS) else "default",
         ]  # fmt: skip
         emit = on_event or (lambda _msg: None)
         try:
@@ -160,10 +164,16 @@ class FakeLLM:
         return self.structured_fn(prompt, schema)
 
     def agent(
-        self, prompt: str, *, cwd: Path, schema: dict, system: str | None = None, on_event: ProgressFn | None = None
+        self, prompt: str, *, cwd: Path, schema: dict, system: str | None = None, on_event: ProgressFn | None = None,
+        tools: list[str] | None = None,
     ) -> dict:
         self.calls.append(("agent", prompt))
-        return self.agent_fn(prompt, cwd, on_event or (lambda _m: None))
+        emit = on_event or (lambda _m: None)
+        if self.agent_fn is default_fake_agent and "root_files" in schema.get("properties", {}):
+            return fake_import_scan(cwd, emit)
+        if self.agent_fn is default_fake_agent and "children" in schema.get("properties", {}) and tools == READ_TOOLS:
+            return fake_import_expand(prompt)
+        return self.agent_fn(prompt, cwd, emit)
 
 
 def default_fake_structured(prompt: str, schema: dict) -> dict:
@@ -216,3 +226,39 @@ def default_fake_agent(prompt: str, cwd: Path, emit: ProgressFn) -> dict:
         emit(f"Write {rel}")
         nodes.append({"id": nid, "files": [rel], "contract": f"run() -> str  # {nid}"})
     return {"nodes": nodes, "summary": f"Fake generation of {len(ids)} node(s)."}
+
+
+def fake_import_scan(cwd: Path, emit: ProgressFn) -> dict:
+    """Offline import: one node per top-level directory, owning the files inside it."""
+    import subprocess
+
+    files = subprocess.run(["git", "-c", "safe.directory=*", "ls-files"], cwd=cwd, capture_output=True, text=True).stdout.split()
+    emit(f"Glob ** ({len(files)} files)")
+    groups: dict[str, list[str]] = {}
+    root_files = []
+    for f in files:
+        parts = f.split("/")
+        if len(parts) == 1:
+            root_files.append(f)
+        else:
+            groups.setdefault(parts[0], []).append(f)
+    nodes = [
+        {"key": d, "title": d.replace("_", " ").title(), "spec": f"The code in {d}/.", "uses": [], "files": fs,
+         "contract": "", "children": []}
+        for d, fs in sorted(groups.items())
+    ]
+    return {"app_spec": "An existing codebase imported offline.", "target": "existing code",
+            "root_files": root_files, "nodes": nodes}
+
+
+def fake_import_expand(prompt: str) -> dict:
+    """Offline code-aware expansion: one child per owned file listed in the prompt."""
+    files = []
+    for line in prompt.splitlines():
+        if line.startswith("OWNED_FILES:"):
+            files = [f.strip() for f in line.split(":", 1)[1].split(",") if f.strip()]
+    return {"children": [
+        {"key": Path(f).stem, "title": Path(f).stem.replace("_", " ").title(), "spec": f"The code in {f}.",
+         "uses": [], "files": [f], "contract": ""}
+        for f in files
+    ]}

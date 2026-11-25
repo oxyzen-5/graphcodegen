@@ -194,3 +194,8 @@ svg.cv.panning { cursor: grabbing; }
 .cv-hand { font: 13px system-ui, sans-serif; fill: var(--hunk); }
 .cv-checks li.info::marker { color: var(--hunk); }
 .blocked { border: 1px solid var(--stale); border-radius: 8px; padding: 8px 10px; margin: 8px 0; display: grid; gap: 6px; font-size: 13px; }
+
+/* import */
+.chip.imported { margin-left: 8px; font-size: 11px; color: var(--hunk); border-color: var(--hunk); }
+.busy-progress { max-width: 560px; margin: 12px auto 0; text-align: left; min-height: 0; }
+.busy-progress:empty { display: none; }

@@ -59,12 +59,14 @@ class TestRunner:
 
         start = time.time()
         try:
-            python = self.python or self._ensure_env(project_path / "venv", worktree / "requirements.txt", emit)
+            python = self.python or self._ensure_env(project_path / "venv", worktree, emit)
         except EnvError as exc:
             return TestResult(status="error", summary="Could not prepare the test environment", output=_tail(str(exc)))
 
         emit("Running pytest…")
-        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        # The worktree comes first on the path, so tests import the code under review, not an installed copy.
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1",
+               "PYTHONPATH": os.pathsep.join(p for p in (str(worktree), os.environ.get("PYTHONPATH", "")) if p)}
         env.pop("VIRTUAL_ENV", None)
         try:
             proc = subprocess.run(
@@ -89,7 +91,7 @@ class TestRunner:
         emit(f"Tests: {result.summary}")
         return result
 
-    def _ensure_env(self, venv: Path, requirements: Path, emit: ProgressFn) -> str:
+    def _ensure_env(self, venv: Path, worktree: Path, emit: ProgressFn) -> str:
         python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         if not python.exists():
             emit("Creating the app's test environment (first run only)…")
@@ -97,14 +99,21 @@ class TestRunner:
             cmd = [virtualenv, "-q", str(venv)] if virtualenv else [sys.executable, "-m", "venv", str(venv)]
             _check(cmd, timeout=self.install_timeout)
 
+        requirements = worktree / "requirements.txt"
         reqs = requirements.read_text(encoding="utf-8") if requirements.is_file() else ""
-        want = hashlib.sha256((reqs + "|" + ",".join(BASE_PACKAGES)).encode()).hexdigest()[:16]
+        # No requirements.txt (common in imported code): install the project itself from its packaging file.
+        packaging = next((worktree / f for f in ("pyproject.toml", "setup.py") if (worktree / f).is_file()), None)
+        pkg_text = packaging.read_text(encoding="utf-8") if packaging and not reqs.strip() else ""
+        want = hashlib.sha256((reqs + "|" + pkg_text + "|" + ",".join(BASE_PACKAGES)).encode()).hexdigest()[:16]
         stamp = venv / ".graphgen-requirements"
         if not stamp.is_file() or stamp.read_text().strip() != want:
             emit("Installing the app's dependencies…")
             cmd = [str(python), "-m", "pip", "install", "-q", "--disable-pip-version-check", *BASE_PACKAGES]
             if reqs.strip():
                 cmd += ["-r", str(requirements)]
+            elif pkg_text:
+                # Non-editable: the worktree is temporary. Code under test is imported from the worktree itself.
+                cmd += [str(worktree)]
             _check(cmd, timeout=self.install_timeout)
             stamp.write_text(want + "\n")
         return str(python)

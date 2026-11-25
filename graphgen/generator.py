@@ -21,6 +21,7 @@ from .llm import LLM
 from .models import Graph
 from .store import GitError, Project, git, write_json
 from .targets import target_brief
+from .importer import import_brief
 from .testrun import TestResult, TestRunner
 
 RunStatus = Literal["running", "review", "accepted", "rejected", "failed"]
@@ -426,7 +427,7 @@ def build_prompt(graph: Graph, run: Run) -> str:
 Application: {meta.name}
 {meta.description}
 
-{target_brief(meta.target)}
+{import_brief(graph) if meta.imported_from else target_brief(meta.target)}
 
 Whole application plan (for orientation only):
 {graph.outline()}
@@ -448,7 +449,7 @@ Instructions:
 1. Read the existing files first (Glob/Read) and match their style, imports and structure.
 2. Implement every node in scope according to its spec. The repository is the current working directory.
 3. Start every file you create with a comment naming the deepest node it implements, e.g. `# graphgen-node: {target_node.id}`.
-4. Create app/main.py, requirements.txt and shared app/core/ modules if they are missing and the scope needs them.
+4. {"Reuse the existing modules; add new files only where the codebase would put them." if meta.imported_from else "Create app/main.py, requirements.txt and shared app/core/ modules if they are missing and the scope needs them."}
 5. Add or update pytest tests under tests/ for the behaviour in scope.
 6. You cannot run commands; write code carefully so it imports and runs. After you finish, graphgen
    installs requirements.txt in a fresh virtualenv and runs `python -m pytest tests` from the repository root,

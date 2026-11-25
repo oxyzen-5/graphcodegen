@@ -64,22 +64,25 @@ function debounce(fn, ms) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function waitJob(job, label) {
-  showBusy(label);
+async function waitJob(job, label, hint) {
+  const progress = showBusy(label, hint);
   while (true) {
     const j = await api("GET", `/api/jobs/${job.id}`);
+    if (j.progress && j.progress.length) progress.replaceChildren(...j.progress.slice(-6).map((p) => el("div", {}, p)));
     if (j.status === "done") return j;
     if (j.status === "failed") throw new Error(j.error || "job failed");
     await sleep(1500);
   }
 }
 
-function showBusy(label) {
+function showBusy(label, hint) {
   const main = document.getElementById("main");
+  const progress = el("div", { class: "progress busy-progress" });
   main.replaceChildren(
     el("div", { class: "overlay" }, el("div", {}, el("div", { class: "spinner" }), el("p", {}, label),
-      el("p", { class: "muted" }, "Claude Code is working; this usually takes 20 to 90 seconds.")))
+      el("p", { class: "muted" }, hint || "Claude Code is working; this usually takes 20 to 90 seconds."), progress))
   );
+  return progress;
 }
 
 function statusPill(status) {
@@ -153,6 +156,24 @@ async function renderHome() {
     }
   });
 
+  const impName = el("input", { placeholder: "Name, e.g. Billing service", maxlength: "80" });
+  const impPath = el("input", { placeholder: "Folder on this computer, e.g. ~/code/billing" });
+  const imp = el("button", {}, "Import code");
+  imp.addEventListener("click", async () => {
+    if (!impName.value.trim() || !impPath.value.trim()) return toast("Give the code a name and its folder.");
+    imp.disabled = true;
+    try {
+      const res = await api("POST", "/api/projects/import", { name: impName.value, path: impPath.value });
+      await waitJob(res.job, `Reading ${impName.value.trim()}…`,
+        "Claude Code reads the code (it never changes it) and maps it into nodes. Large codebases take a few minutes.");
+      go(res.slug, "app", "cards");
+    } catch (err) {
+      toast(`Import failed: ${err.message}`);
+      imp.disabled = false;
+      renderHome();
+    }
+  });
+
   main.replaceChildren(
     el("h1", {}, "New app"),
     el("div", { class: "panel newapp" },
@@ -160,6 +181,12 @@ async function renderHome() {
       el("label", {}, "What should it do?", desc),
       el("div", { class: "row" }, create,
         el("span", { class: "muted" }, "Claude Code plans a first graph of nodes; you edit their text and generate."))),
+    el("h2", {}, "Or import existing code"),
+    el("div", { class: "panel newapp" },
+      el("label", {}, "Name", impName),
+      el("label", {}, "Folder", impPath),
+      el("div", { class: "row" }, imp,
+        el("span", { class: "muted" }, "graphgen works on a copy; your folder is never changed. Editing a node's text then changes the code through reviewed diffs."))),
     el("h2", {}, "Your apps"),
     el("div", { class: "projects", id: "projects" }, el("span", { class: "muted" }, "Loading…"))
   );
@@ -172,7 +199,8 @@ async function renderHome() {
       ...(projects.length
         ? projects.map((p) =>
             el("a", { href: `#/p/${encodeURIComponent(p.slug)}/app` },
-              el("strong", {}, p.name), el("div", { class: "muted" }, p.description)))
+              el("strong", {}, p.name), p.imported_from ? el("span", { class: "chip imported" }, "imported") : null,
+              el("div", { class: "muted" }, p.description)))
         : [el("span", { class: "muted" }, "No apps yet.")])
     );
   } catch (err) {
@@ -261,12 +289,15 @@ function focusPanel(node) {
   bindSave(node, title, spec, saving, pill);
 
   const isRoot = node.id === state.graph.root;
+  const imported = !!state.graph.project.imported_from;
   const gen = el("button", { class: "primary", onclick: () => generate(node) },
     isRoot ? "Generate whole app" : `Generate ${node.title} + subnodes`);
   const plan = !node.planned || !node.children.length
-    ? el("button", { onclick: () => expand(node) }, node.children.length ? "Re-plan subnodes" : "Plan subnodes with Claude")
+    ? el("button", { onclick: () => expand(node) },
+        imported ? "Split into subnodes from code" : node.children.length ? "Re-plan subnodes" : "Plan subnodes with Claude")
     : null;
-  const replan = isRoot ? el("button", { onclick: () => replanApp() }, "Re-plan whole graph") : null;
+  const replan = isRoot ? el("button", { onclick: () => replanApp(imported) }, imported ? "Re-scan code" : "Re-plan whole graph") : null;
+  const source = isRoot && imported ? el("div", { class: "meta" }, `Imported from ${state.graph.project.imported_from} · stack: ${state.graph.project.target} · code copy: ~/.graphgen/projects/${state.slug}/app`) : null;
   const below = node.pending_below
     ? el("span", { class: "meta" }, `${node.pending_below} subnode${node.pending_below === 1 ? "" : "s"} not generated or stale`)
     : null;
@@ -279,7 +310,7 @@ function focusPanel(node) {
     el("div", { class: "row" }, pill, below, el("span", { class: "spacer" }), saving),
     title, spec, links, hand,
     el("div", { class: "row" }, gen, plan, replan),
-    owns, contract);
+    owns, contract, source);
 }
 
 function card(node) {
@@ -466,11 +497,12 @@ async function expand(node) {
   renderProject();
 }
 
-async function replanApp() {
-  if (!window.confirm("Re-plan replaces every node below the root with a new plan. Continue?")) return;
+async function replanApp(imported) {
+  const what = imported ? "Re-scan replaces every node below the root with a fresh map of the code" : "Re-plan replaces every node below the root with a new plan";
+  if (!window.confirm(`${what}. Continue?`)) return;
   try {
     const res = await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/plan`);
-    await waitJob(res.job, "Re-planning the whole app…");
+    await waitJob(res.job, imported ? "Re-scanning the code…" : "Re-planning the whole app…");
   } catch (err) {
     toast(`Planning failed: ${err.message}`);
   }

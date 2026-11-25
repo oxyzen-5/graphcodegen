@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from .generator import ActiveRunError, Generator
 from .handedits import apply_spec, hand_edited, propose_spec
+from .importer import ImportError_, create_imported_project, expand_imported_node, scan_project
 from .llm import LLM
 from .models import Graph, Link
 from .planner import expand_node, plan_app
@@ -31,11 +32,15 @@ class Jobs:
         self._jobs: dict[str, dict] = {}
         self._lock = threading.Lock()
 
-    def start(self, kind: str, fn: Callable[[], object], *, background: bool = True) -> dict:
+    def start(self, kind: str, fn: Callable[..., object], *, background: bool = True, progress: bool = False) -> dict:
+        """Run fn in a job. With progress=True, fn receives a callback whose messages the job keeps."""
         job = {
             "id": uuid.uuid4().hex[:12], "kind": kind, "status": "running", "error": None, "result": None,
-            "started": time.time(),
+            "started": time.time(), "progress": [],
         }  # fmt: skip
+        if progress:
+            plain = fn
+            fn = lambda: plain(lambda msg: job["progress"].append(msg))  # noqa: E731
         with self._lock:
             self._jobs[job["id"]] = job
 
@@ -58,7 +63,9 @@ class Jobs:
         with self._lock:
             if job_id not in self._jobs:
                 raise KeyError(job_id)
-            return dict(self._jobs[job_id])
+            job = dict(self._jobs[job_id])
+        job["progress"] = job["progress"][-20:]
+        return job
 
 
 class NewProject(BaseModel):
@@ -71,6 +78,11 @@ class NodePatch(BaseModel):
     spec: str | None = Field(default=None, max_length=8000)
     # Full replacement of the node's "uses" links when given.
     links: list[Link] | None = Field(default=None, max_length=50)
+
+
+class ImportRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    path: str = Field(min_length=1, max_length=4096)
 
 
 class SpecUpdate(BaseModel):
@@ -145,9 +157,25 @@ def create_app(
         job = jobs.start("plan", lambda: plan_app(project, llm), background=background)
         return {"slug": project.slug, "job": job}
 
+    @app.post("/api/projects/import", status_code=201)
+    def import_project(body: ImportRequest) -> dict:
+        """Copy an existing codebase into the workspace, then scan it into nodes in a job."""
+        try:
+            project = create_imported_project(workspace, body.name.strip(), Path(body.path.strip()))
+        except (ImportError_, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        except Exception as exc:  # noqa: BLE001 - e.g. git clone failing
+            raise HTTPException(400, f"could not copy {body.path}: {exc}") from None
+        job = jobs.start("import", lambda emit: scan_project(project, llm, emit), background=background, progress=True)
+        return {"slug": project.slug, "job": job}
+
     @app.post("/api/projects/{slug}/plan")
     def replan(slug: str) -> dict:
         project = project_or_404(slug)
+        with project.lock:
+            imported = project.load().project.imported_from
+        if imported:  # re-scan the code instead of planning from the description
+            return {"job": jobs.start("import", lambda emit: scan_project(project, llm, emit), background=background, progress=True)}
         return {"job": jobs.start("plan", lambda: plan_app(project, llm), background=background)}
 
     @app.get("/api/projects/{slug}")
@@ -211,7 +239,11 @@ def create_app(
     def expand(slug: str, node_id: str) -> dict:
         project = project_or_404(slug)
         with project.lock:
-            node_or_404(project.load(), node_id)
+            graph = project.load()
+            node_or_404(graph, node_id)
+        if graph.project.imported_from:
+            fn = lambda emit: expand_imported_node(project, node_id, llm, emit)  # noqa: E731
+            return {"job": jobs.start("expand", fn, background=background, progress=True)}
         return {"job": jobs.start("expand", lambda: expand_node(project, node_id, llm), background=background)}
 
     @app.post("/api/projects/{slug}/nodes/{node_id}/spec-from-code")
