@@ -8,6 +8,8 @@ const state = {
   view: "cards", // or "canvas"
   canvas: null, // canvas pan/zoom/collapse state, see canvas.js
   proposal: null, // spec proposed from hand edits: {node_id, files, spec, changed, explanation}
+  runHidden: null, // id of the run whose panel the user hid
+  lastRun: null,
   graph: null,
   byId: {},
   runPoll: null,
@@ -132,7 +134,7 @@ async function renderHome() {
   state.slug = null;
   renderViewSwitch();
   stopRunPoll();
-  document.getElementById("runpanel").hidden = true;
+  hideRunPanel();
   document.getElementById("crumbs").replaceChildren();
   const main = document.getElementById("main");
 
@@ -232,7 +234,7 @@ async function openProject(slug, nodeId, view) {
   renderProject();
   const active = state.graph.active_run;
   if (active) showRun(active);
-  else document.getElementById("runpanel").hidden = true;
+  else hideRunPanel();
 }
 
 function ancestors(id) {
@@ -547,12 +549,34 @@ function showRun(run) {
   }
 }
 
+function hideRunPanel() {
+  document.getElementById("runpanel").hidden = true;
+  document.getElementById("runpill").hidden = true;
+}
+
+// Hidden runs collapse to a small button at the bottom right that brings the panel back.
+function renderRunPill(run, name) {
+  const pill = document.getElementById("runpill");
+  const label = { running: "generating…", review: run.testing ? "testing…" : "awaiting review" }[run.status] || run.status;
+  pill.replaceChildren(el("span", { class: `dot ${run.status}` }), `${name}: ${label}`);
+  pill.onclick = () => { state.runHidden = null; renderRun(state.lastRun); };
+  pill.hidden = false;
+}
+
 function renderRun(run) {
   const panel = document.getElementById("runpanel");
-  panel.hidden = false;
   const node = state.byId[run.node_id];
   const name = node ? node.title : run.node_id;
-  const parts = [el("h3", {}, `Generate: ${name}`),
+  state.lastRun = run;
+  if (state.runHidden === run.id) {
+    panel.hidden = true;
+    return renderRunPill(run, name);
+  }
+  document.getElementById("runpill").hidden = true;
+  panel.hidden = false;
+  const parts = [el("div", { class: "row" }, el("h3", {}, `Generate: ${name}`), el("span", { class: "spacer" }),
+      el("button", { class: "hide-run", title: "Hide this panel; a button at the bottom right brings it back",
+        onclick: () => { state.runHidden = run.id; renderRun(run); } }, "Hide")),
     el("div", { class: "meta" }, `${run.scope.length} node${run.scope.length === 1 ? "" : "s"} in scope · run ${run.id}`)];
 
   if (run.status === "running") {
@@ -597,7 +621,7 @@ function renderRun(run) {
     parts.push(diffView(run.diff));
   } else if (run.status !== "running") {
     parts.push(el("div", { class: "row" }, el("span", { class: "muted" }, `Run ${run.status}.`),
-      el("button", { onclick: () => (panel.hidden = true) }, "Close")));
+      el("button", { onclick: hideRunPanel }, "Close")));
   }
   panel.replaceChildren(...parts);
 }
