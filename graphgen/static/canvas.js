@@ -129,18 +129,32 @@ function renderCanvas() {
     while (cur && !pos[cur]) cur = state.byId[cur] ? state.byId[cur].parent : null;
     return cur;
   };
-  const drawn = new Set();
+  // Collect visible edges; a pair linked both ways becomes one path with arrows at both ends.
+  const edges = new Map();
   for (const n of state.graph.nodes) {
     for (const l of n.links) {
       if (!state.byId[l.to]) continue;
       const a = visible(n.id);
       const b = visible(l.to);
-      if (!a || !b || a === b || drawn.has(`${a}>${b}`)) continue;
-      drawn.add(`${a}>${b}`);
-      const sel = a === state.nodeId || b === state.nodeId;
-      linkEdges.append(svg("path", { class: `cv-link${sel ? " sel" : ""}`, d: linkPath(pos[a], pos[b]), "marker-end": `url(#cv-arrow${sel ? "-sel" : ""})` },
-        svg("title", {}, `${n.title} ${l.kind} ${state.byId[l.to].title}`)));
+      if (!a || !b || a === b) continue;
+      const label = `${n.title} ${l.kind} ${state.byId[l.to].title}`;
+      const back = edges.get(`${b}>${a}`);
+      if (back) {
+        back.both = true;
+        if (!back.labels.includes(label)) back.labels.push(label);
+        continue;
+      }
+      const e = edges.get(`${a}>${b}`) || { a, b, both: false, labels: [] };
+      if (!e.labels.includes(label)) e.labels.push(label);
+      edges.set(`${a}>${b}`, e);
     }
+  }
+  for (const e of edges.values()) {
+    const sel = e.a === state.nodeId || e.b === state.nodeId;
+    const marker = `url(#cv-arrow${sel ? "-sel" : ""})`;
+    linkEdges.append(svg("path", { class: `cv-link${sel ? " sel" : ""}`, d: linkPath(pos[e.a], pos[e.b]),
+      "marker-end": marker, "marker-start": e.both ? marker : null },
+      svg("title", {}, e.labels.join("\n"))));
   }
 
   for (const [id, p] of Object.entries(pos)) nodes.append(nodeShape(state.byId[id], p, cs, flagged.get(id)));
@@ -206,7 +220,7 @@ function nodeShape(n, p, cs, flag) {
     svg("rect", { class: "cv-box", width: CV.W, height: CV.H, rx: "8" }),
     svg("rect", { class: "cv-stripe", width: "5", height: CV.H - 16, x: "6", y: "8", rx: "2" }),
     svg("text", { class: "cv-title", x: "18", y: "24" }, trunc(n.title, 24)),
-    svg("text", { class: "cv-sub", x: "18", y: "43" }, n.spec.trim() ? trunc(n.spec, 30) : "no text yet"));
+    svg("text", { class: "cv-sub", x: "18", y: "43" }, subText(n)));
   if (flag) g.append(svg("text", { class: `cv-flag ${flag}`, x: CV.W - 14, y: "22", "text-anchor": "middle" }, "!"));
   if (n.pending_below) g.append(svg("text", { class: "cv-below-count", x: CV.W - 14, y: "45", "text-anchor": "end" }, `${n.pending_below}↓`));
 
@@ -224,6 +238,10 @@ function nodeShape(n, p, cs, flag) {
   return g;
 }
 
+function subText(n) {
+  return n.spec.trim() ? trunc(n.spec, n.pending_below ? 25 : 30) : "no text yet";
+}
+
 function curve(x1, y1, x2, y2) {
   const mx = (x1 + x2) / 2;
   return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
@@ -234,9 +252,12 @@ function linkPath(a, b) {
   const by = b.y + CV.H / 2;
   if (b.x >= a.x + CV.W) return curve(a.x + CV.W, ay, b.x, by);
   if (b.x + CV.W <= a.x) return curve(a.x, ay, b.x + CV.W, by);
-  // Same column: bulge out to the right so the arrow does not cross the boxes.
-  const bulge = CV.W + 40 + Math.min(80, Math.abs(by - ay) / 4);
-  return `M${a.x + CV.W},${ay} C${a.x + bulge},${ay} ${b.x + bulge},${by} ${b.x + CV.W + 2},${by}`;
+  // Same column: bulge out to the right, attached below the collapse knob so they do not overlap.
+  const off = CV.H / 2 - 10;
+  const y1 = ay + off;
+  const y2 = by + off;
+  const bulge = CV.W + 40 + Math.min(80, Math.abs(y2 - y1) / 4);
+  return `M${a.x + CV.W},${y1} C${a.x + bulge},${y1} ${b.x + bulge},${y2} ${b.x + CV.W},${y2}`;
 }
 
 // ---------- interaction ----------
@@ -347,7 +368,7 @@ function canvasRelabel(node) {
   const g = document.querySelector(`svg.cv g.cv-node[data-id="${CSS.escape(node.id)}"]`);
   if (!g) return;
   g.querySelector(".cv-title").textContent = trunc(node.title, 24);
-  g.querySelector(".cv-sub").textContent = node.spec.trim() ? trunc(node.spec, 30) : "no text yet";
+  g.querySelector(".cv-sub").textContent = subText(node);
   g.querySelector("title").textContent = `${node.title}\n\n${node.spec || "(no text)"}`;
   g.setAttribute("class", `cv-node st-${node.status} sel`);
 }

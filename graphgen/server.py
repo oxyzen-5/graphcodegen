@@ -256,5 +256,13 @@ def create_app(
     def index() -> FileResponse:
         return FileResponse(STATIC / "index.html")
 
+    @app.middleware("http")
+    async def revalidate_ui(request, call_next):
+        # The UI is a few small unbundled files: make browsers revalidate so upgrades show up at once.
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

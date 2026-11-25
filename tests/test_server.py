@@ -64,3 +64,4 @@ def test_expand_and_404s(tmp_path: Path):
     assert c.patch(f"/api/projects/{slug}/nodes/missing", json={"spec": "x"}).status_code == 404
     assert c.get("/").status_code == 200
     assert c.get("/static/app.js").status_code == 200
+    assert c.get("/static/canvas.js").headers["cache-control"] == "no-cache"
