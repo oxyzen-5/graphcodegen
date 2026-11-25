@@ -8,6 +8,8 @@ Design an app as a drill-down graph of plain-language nodes, then generate code 
 4. Click **Generate** on a node to build it and all its subnodes (on the root: the whole app).
    Switch to **Canvas** (top right) to see the whole graph: subnodes left to right, "uses" links as dashed
    arrows, collapse/expand, pan and zoom, live checks (empty specs, link cycles, failed nodes) and Mermaid export.
+   **Maximize** (key M) gives the graph the whole browser window; **Full screen** (key F, Esc to leave) fills the
+   screen. Both show the selected node in a card; its **Edit** button jumps back to the editor.
 5. Review the diff and the app's test results. **Fix with Claude** sends failing tests back for another pass;
    **Accept** merges it into the app's git repo, **Reject** discards it.
 

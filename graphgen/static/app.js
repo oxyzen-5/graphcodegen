@@ -8,7 +8,7 @@ const state = {
   view: "cards", // or "canvas"
   canvas: null, // canvas pan/zoom/collapse state, see canvas.js
   proposal: null, // spec proposed from hand edits: {node_id, files, spec, changed, explanation}
-  runHidden: null, // id of the run whose panel the user hid
+  runHidden: loadPref("graphgen.runHidden"), // id of the run whose panel the user hid
   lastRun: null,
   graph: null,
   byId: {},
@@ -62,6 +62,19 @@ function debounce(fn, ms) {
     clearTimeout(timer);
     timer = setTimeout(() => fn(...args), ms);
   };
+}
+
+// Small per-browser preferences; storage may be unavailable (private mode), so never rely on it.
+function loadPref(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function savePref(key, value) {
+  try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch { /* ignore */ }
+}
+
+function setRunHidden(id) {
+  state.runHidden = id;
+  savePref("graphgen.runHidden", id);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -559,7 +572,7 @@ function renderRunPill(run, name) {
   const pill = document.getElementById("runpill");
   const label = { running: "generating…", review: run.testing ? "testing…" : "awaiting review" }[run.status] || run.status;
   pill.replaceChildren(el("span", { class: `dot ${run.status}` }), `${name}: ${label}`);
-  pill.onclick = () => { state.runHidden = null; renderRun(state.lastRun); };
+  pill.onclick = () => { setRunHidden(null); renderRun(state.lastRun); };
   pill.hidden = false;
 }
 
@@ -576,7 +589,7 @@ function renderRun(run) {
   panel.hidden = false;
   const parts = [el("div", { class: "row" }, el("h3", {}, `Generate: ${name}`), el("span", { class: "spacer" }),
       el("button", { class: "hide-run", title: "Hide this panel; a button at the bottom right brings it back",
-        onclick: () => { state.runHidden = run.id; renderRun(run); } }, "Hide")),
+        onclick: () => { setRunHidden(run.id); renderRun(run); } }, "Hide")),
     el("div", { class: "meta" }, `${run.scope.length} node${run.scope.length === 1 ? "" : "s"} in scope · run ${run.id}`)];
 
   if (run.status === "running") {

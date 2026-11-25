@@ -181,6 +181,10 @@ function renderCanvas() {
     el("span", { class: "spacer" }),
     el("button", { onclick: copyMermaid, title: "Copy the graph as a Mermaid flowchart" }, "Copy Mermaid"),
     el("a", { class: "button", href: `/api/projects/${encodeURIComponent(state.slug)}/export/mermaid`, download: `${state.slug}.mmd` }, "Download .mmd"),
+    el("button", { onclick: toggleMaximize, title: "Use the whole browser window for the graph (M)", "aria-pressed": String(!!cs.max) },
+      cs.max ? "Restore" : "Maximize"),
+    el("button", { onclick: toggleFullscreen, title: "Fill the screen with the graph (F, Esc to leave)" },
+      isFullscreen() ? "Exit full screen" : "Full screen"),
     el("span", { class: "muted cv-hint" }, "Drag to pan · wheel to zoom · double-click opens cards"));
 
   const legend = el("div", { class: "row cv-legend meta" },
@@ -198,8 +202,19 @@ function renderCanvas() {
   const inspector = el("div", { class: "cv-inspector" }, focusPanel(node),
     el("div", { class: "row" }, el("button", { onclick: () => go(state.slug, node.id, "cards") }, "Open in cards ›")));
 
-  main.replaceChildren(toolbar, el("div", { class: "cv-wrap" }, board), legend,
-    el("div", { class: "cv-below" }, inspector, checksPanel));
+  // The stage (toolbar + board) is kept across re-renders: replacing it would end full screen mode.
+  let stage = document.getElementById("cv-stage");
+  if (!stage || stage.parentNode !== main) {
+    stage = el("div", { id: "cv-stage", class: "cv-stage" });
+    main.replaceChildren(stage);
+  }
+  while (stage.nextSibling) stage.nextSibling.remove();
+  while (stage.previousSibling) stage.previousSibling.remove();
+  stage.classList.toggle("max", !!cs.max);
+  document.body.classList.toggle("cv-maximized", !!cs.max);
+  stage.replaceChildren(toolbar, el("div", { class: "cv-wrap" }, board, infoCard(node)));
+  main.append(legend, el("div", { class: "cv-below" }, inspector, checksPanel));
+  cs.refit = fit;
   if (!cs.fitted) {
     cs.fitted = true;
     requestAnimationFrame(() => firstView(board, pos, cs, apply));
@@ -309,6 +324,69 @@ function fitView(board, pos, cs, apply) {
   cs.x = (r.width - w * cs.k) / 2;
   cs.y = (r.height - h * cs.k) / 2;
   apply();
+}
+
+// ---------- maximize / full screen ----------
+
+const isFullscreen = () => !!document.fullscreenElement;
+
+function toggleMaximize() {
+  const cs = canvasState();
+  cs.max = !cs.max;
+  // Maximizing tucks an open review panel into its bottom-right button, so the graph gets the full width.
+  const run = state.lastRun;
+  if (cs.max && run && !document.getElementById("runpanel").hidden) {
+    setRunHidden(run.id);
+    renderRun(run);
+  }
+  renderCanvas();
+  requestAnimationFrame(() => cs.refit && cs.refit());
+}
+
+async function toggleFullscreen() {
+  try {
+    if (isFullscreen()) await document.exitFullscreen();
+    else await document.getElementById("cv-stage").requestFullscreen();
+  } catch (err) {
+    toast(`Full screen is not available here: ${err.message}`);
+  }
+}
+
+// Entering or leaving full screen resizes the board: update the button and fit the graph.
+document.addEventListener("fullscreenchange", () => {
+  if (state.view !== "canvas" || !document.getElementById("cv-stage")) return;
+  renderCanvas();
+  requestAnimationFrame(() => state.canvas && state.canvas.refit && state.canvas.refit());
+});
+
+document.addEventListener("keydown", (e) => {
+  if (state.view !== "canvas" || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (e.key === "f" || e.key === "F") { e.preventDefault(); toggleFullscreen(); }
+  else if (e.key === "m" || e.key === "M") { e.preventDefault(); if (!isFullscreen()) toggleMaximize(); }
+});
+
+// Floating summary of the selected node, for when the editor below the board is out of view.
+function infoCard(node) {
+  const owned = node.owns.length ? `${node.owns.length} file${node.owns.length === 1 ? "" : "s"}` : "no files yet";
+  return el("div", { class: "cv-info" },
+    el("div", { class: "row" }, el("strong", {}, node.title), el("span", { class: "spacer" }), statusPill(node.status)),
+    el("div", { class: "cv-info-spec" }, node.spec || "No text yet."),
+    el("div", { class: "meta" }, owned, node.hand_edited.length ? " · ✎ edited by hand" : ""),
+    el("div", { class: "row" },
+      el("button", { onclick: () => editSelected() }, "Edit"),
+      el("button", { onclick: () => go(state.slug, node.id, "cards") }, "Open in cards")));
+}
+
+async function editSelected() {
+  if (isFullscreen()) await document.exitFullscreen().catch(() => {});
+  const cs = canvasState();
+  if (cs.max) { cs.max = false; renderCanvas(); }
+  const target = document.querySelector(".cv-inspector textarea");
+  if (target) {
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.focus({ preventScroll: true });
+  }
 }
 
 // Fit small graphs; for big ones keep text readable and start at the root instead (Fit shows all).
