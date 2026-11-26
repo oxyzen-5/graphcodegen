@@ -4,6 +4,14 @@
 
 **Describe your app as a graph of plain-language cards, and Claude Code writes and updates the code.**
 
+```mermaid
+flowchart LR
+    P[Prompt] -->|Claude plans| G["Graph of cards<br/>(each card = a prompt)"]
+    G -->|Generate a card| C[Code]
+    C -->|Import / Rescan changed| G
+    G -->|Edit a card's text| G
+```
+
 Design an app as a drill-down graph of plain-language nodes, then generate code per node with Claude Code.
 
 1. Describe your app (name + a sentence or two). Claude Code plans a first graph of nodes.
