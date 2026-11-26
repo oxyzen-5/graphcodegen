@@ -10,6 +10,17 @@ flowchart LR
     G -->|Generate a card| C[Code]
     C -->|Import / Rescan changed| G
     G -->|Edit a card's text| G
+
+    classDef prompt fill:#f3e8ff,stroke:#9333ea,stroke-width:2px,color:#3b0764
+    classDef cards fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#172554
+    classDef code fill:#dcfce7,stroke:#16a34a,stroke-width:2px,color:#052e16
+    class P prompt
+    class G cards
+    class C code
+    linkStyle 0 stroke:#9333ea,stroke-width:2px
+    linkStyle 1 stroke:#16a34a,stroke-width:2px
+    linkStyle 2 stroke:#ea580c,stroke-width:2px
+    linkStyle 3 stroke:#2563eb,stroke-width:2px
 ```
 
 Design an app as a drill-down graph of plain-language nodes, then generate code per node with Claude Code.
