@@ -113,7 +113,7 @@ def init_in_place(folder: Path) -> str:
             "commit", "-q", "--allow-empty", "-m", "graphcodegen: import of existing code")  # fmt: skip
     branch = current_branch(folder)
     if not branch:
-        raise ImportError_(f"{folder} is on a detached HEAD; check out the branch graphcodegen should commit to")
+        raise ImportError_(f"{folder} is on a detached HEAD; check out the branch GraphCodeGen should commit to")
     if not git(folder, "rev-parse", "--verify", "-q", "HEAD", check=False).strip():
         raise ImportError_(f"{folder} has no commits yet; commit the code first")
     return branch

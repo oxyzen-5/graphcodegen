@@ -51,7 +51,7 @@ def ensure_clean(project: Project) -> None:
     branch = current_branch(project.app_dir)
     if branch != project.branch:
         raise DirtyRepoError(
-            f"{project.app_dir} is on {branch or 'a detached HEAD'}, but graphcodegen commits to {project.branch}; "
+            f"{project.app_dir} is on {branch or 'a detached HEAD'}, but GraphCodeGen commits to {project.branch}; "
             f"check out {project.branch} first"
         )
     dirty = git(project.app_dir, "status", "--porcelain", "--untracked-files=no", "--", ".",

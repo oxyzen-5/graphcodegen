@@ -1,4 +1,8 @@
-# graphcodegen
+# GraphCodeGen
+
+> The name is written GraphCodeGen; the command, Python package and folders it creates are lowercase `graphcodegen`.
+
+**Describe your app as a graph of plain-language cards, and Claude Code writes and updates the code.**
 
 Design an app as a drill-down graph of plain-language nodes, then generate code per node with Claude Code.
 
@@ -18,7 +22,7 @@ Design: [RFC 0001](docs/rfc/0001-graph-code-generator.md). This is the Phase 1 c
 
 ## Setup (new machine)
 
-graphcodegen runs on your computer and uses **your own Claude Code login**: it starts the `claude` command
+GraphCodeGen runs on your computer and uses **your own Claude Code login**: it starts the `claude` command
 in the background, so there is no API key to configure. Tested on Linux; macOS should work the same; on Windows,
 use WSL.
 
@@ -34,7 +38,7 @@ use WSL.
 claude          # opens Claude Code; type /login and follow the browser sign-in, then /exit
 ```
 
-**3. Install graphcodegen** (from the folder that contains this README)
+**3. Install GraphCodeGen** (from the folder that contains this README)
 
 ```sh
 python3 -m venv ~/.venvs/graphcodegen          # or: virtualenv ~/.venvs/graphcodegen
@@ -70,7 +74,7 @@ generation. The top node of each app shows the exact folder.
 
 - Each run gets a git worktree on branch `gen/<run>`; Claude Code may only read and write files there (no shell).
 - The prompt carries the whole plan as an outline, the full specs of the nodes in scope, and the contracts of nodes they use.
-- The run reports which files implement each node and each node's contract; graphcodegen stores these on the nodes.
+- The run reports which files implement each node and each node's contract; GraphCodeGen stores these on the nodes.
 - Review shows the diff, a syntax check of changed Python files, and a warning when files owned by other nodes changed.
 - Review also runs the app's pytest suite in the staging worktree. Each project has its own virtualenv at
   `~/.graphcodegen/projects/<slug>/venv`, created on first use (needs network for pip) and re-synced when
@@ -86,25 +90,25 @@ The search box in the top bar (press **/**) finds nodes two ways:
 
 - **As you type**: instant matches on node names, texts and file names.
 - **Enter / Ask Claude**: ask in your own words, e.g. *"I want to change the background colour"* or *"the part that
-  stops people typing very long expressions"*. graphcodegen searches the code for your keywords, then Claude picks the
+  stops people typing very long expressions"*. GraphCodeGen searches the code for your keywords, then Claude picks the
   nodes to open and says why. Results are highlighted on the canvas; clicking one opens that node's editor (in
   place, in full screen).
 
 ## Import existing code
 
-**Import existing code** takes a folder on this computer. By default graphcodegen works **in place**:
+**Import existing code** takes a folder on this computer. By default GraphCodeGen works **in place**:
 
 - The folder itself is the app. Accepted diffs are committed to the branch that was checked out at import
   (author `graphcodegen`, subject `graphcodegen: generate <node>`); your git config is not changed.
   A folder that is not a git repository gets `git init` and a first commit (dependency and build folders are
   kept out through `.git/info/exclude`).
 - **Generate** and **Accept** refuse while tracked files have uncommitted changes, or while another branch is
-  checked out: graphcodegen never commits your work in progress.
+  checked out: GraphCodeGen never commits your work in progress.
 - The graph is saved in `<folder>/graphcodegen_summary/` (left untracked; commit or ignore it as you like) after
   every change: `graph.json`, `graph.mmd`, and `files.json`, each owned file's modified time, size and content hash
   when the graph last matched it.
 - Importing a folder that has a summary reopens that graph without re-reading the code. Importing a folder
-  graphcodegen already works in reopens that project.
+  GraphCodeGen already works in reopens that project.
 - A file whose content no longer matches `files.json` marks its node **✎ changed** (a new modified time alone, as
   after a clone or checkout, does not count). A banner lists changed cards and new files; **Rescan changed** has
   Claude re-read only those cards and update their text, and gives new files to the root card.
@@ -124,7 +128,7 @@ only gets `graphcodegen_summary/`, written after the first scan.
 
 ## Hand edits
 
-You can edit the generated app in `~/.graphcodegen/projects/<slug>/app/` directly. graphcodegen treats any change it did
+You can edit the generated app in `~/.graphcodegen/projects/<slug>/app/` directly. GraphCodeGen treats any change it did
 not make as a hand edit: the node that owns the file shows **✎ code edited by hand** (cards, canvas and Checks).
 
 - Generate commits pending edits first (as `hand edit: …`), tells Claude which files were edited by hand and to

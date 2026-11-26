@@ -206,7 +206,7 @@ async function renderHome() {
       el("label", {}, "Folder", impPath),
       el("label", { class: "check" }, impCopy, "Work on a copy instead (your folder only gets the graph summary)"),
       el("div", { class: "row" }, imp,
-        el("span", { class: "muted" }, "graphcodegen works in the folder itself: accepted diffs are committed to its current git branch, and the graph is saved in graphcodegen_summary/ so the next import is instant."))),
+        el("span", { class: "muted" }, "GraphCodeGen works in the folder itself: accepted diffs are committed to its current git branch, and the graph is saved in graphcodegen_summary/ so the next import is instant."))),
     el("h2", {}, "Your apps"),
     el("div", { class: "projects", id: "projects" }, el("span", { class: "muted" }, "Loading…"))
   );
@@ -235,7 +235,7 @@ async function renderHome() {
 async function removeProject(p) {
   const where = p.in_place
     ? `Its code in ${p.code_dir} is not touched (graphcodegen_summary/ stays too, so importing the folder again reopens the graph).`
-    : "Its code is kept: it moves to the removed/ folder in graphcodegen's workspace.";
+    : "Its code is kept: it moves to the removed/ folder in GraphCodeGen's workspace.";
   if (!window.confirm(`Remove "${p.name}" from your apps?\n\n${where}`)) return;
   try {
     const res = await api("DELETE", `/api/projects/${encodeURIComponent(p.slug)}`);
