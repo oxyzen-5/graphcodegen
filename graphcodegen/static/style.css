@@ -154,6 +154,10 @@ svg.cv.panning { cursor: grabbing; }
 .cv-tree { fill: none; stroke: var(--line); stroke-width: 1.5; }
 .cv-link { fill: none; stroke: var(--quiet); stroke-width: 1.3; stroke-dasharray: 5 4; opacity: .7; }
 .cv-link.sel { stroke: var(--accent); opacity: 1; stroke-width: 2; }
+/* Marching ants: dashes move along the path, from the linking card to the card it uses. */
+.cv-link.flow { animation: cv-ants .6s linear infinite; }
+@keyframes cv-ants { to { stroke-dashoffset: -9; } }
+@media (prefers-reduced-motion: reduce) { .cv-link.flow { animation: none; } }
 .cv-arrowhead { fill: var(--quiet); }
 .cv-arrowhead.sel { fill: var(--accent); }
 .cv-node { cursor: pointer; }

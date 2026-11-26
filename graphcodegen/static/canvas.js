@@ -155,7 +155,9 @@ function renderCanvas() {
   for (const e of edges.values()) {
     const sel = e.a === state.nodeId || e.b === state.nodeId;
     const marker = `url(#cv-arrow${sel ? "-sel" : ""})`;
-    linkEdges.append(svg("path", { class: `cv-link${sel ? " sel" : ""}`, d: linkPath(pos[e.a], pos[e.b]),
+    // Selected one-way links march from source to target; two-way links keep their two arrowheads.
+    const cls = `cv-link${sel ? " sel" : ""}${sel && !e.both ? " flow" : ""}`;
+    linkEdges.append(svg("path", { class: cls, d: linkPath(pos[e.a], pos[e.b]),
       "marker-end": marker, "marker-start": e.both ? marker : null },
       svg("title", {}, e.labels.join("\n"))));
   }
