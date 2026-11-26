@@ -14,6 +14,9 @@
   --del-bg: #fdecec;
   --hunk: #6b4fbb;
   --radius: 10px;
+  /* Rainbow for telling apart the links of a selected card. */
+  --ray-0: #d93a3a; --ray-1: #dd7409; --ray-2: #a8860a; --ray-3: #2e9e44;
+  --ray-4: #0e9494; --ray-5: #2f6fde; --ray-6: #6a4fd8; --ray-7: #c2399b;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -31,6 +34,8 @@
     --add-bg: #173323;
     --del-bg: #3a1c1c;
     --hunk: #b49cf5;
+    --ray-0: #ff6b6b; --ray-1: #ffa14a; --ray-2: #e8c547; --ray-3: #5fd17a;
+    --ray-4: #3fd0d0; --ray-5: #6ea1ff; --ray-6: #a08cff; --ray-7: #f070c8;
     color-scheme: dark;
   }
 }
@@ -160,6 +165,14 @@ svg.cv.panning { cursor: grabbing; }
 @media (prefers-reduced-motion: reduce) { .cv-link.flow { animation: none; } }
 .cv-arrowhead { fill: var(--quiet); }
 .cv-arrowhead.sel { fill: var(--accent); }
+.cv-link.r0 { stroke: var(--ray-0); } .cv-arrowhead.r0 { fill: var(--ray-0); }
+.cv-link.r1 { stroke: var(--ray-1); } .cv-arrowhead.r1 { fill: var(--ray-1); }
+.cv-link.r2 { stroke: var(--ray-2); } .cv-arrowhead.r2 { fill: var(--ray-2); }
+.cv-link.r3 { stroke: var(--ray-3); } .cv-arrowhead.r3 { fill: var(--ray-3); }
+.cv-link.r4 { stroke: var(--ray-4); } .cv-arrowhead.r4 { fill: var(--ray-4); }
+.cv-link.r5 { stroke: var(--ray-5); } .cv-arrowhead.r5 { fill: var(--ray-5); }
+.cv-link.r6 { stroke: var(--ray-6); } .cv-arrowhead.r6 { fill: var(--ray-6); }
+.cv-link.r7 { stroke: var(--ray-7); } .cv-arrowhead.r7 { fill: var(--ray-7); }
 .cv-node { cursor: pointer; }
 .cv-node:focus { outline: none; }
 .cv-box { fill: var(--panel); stroke: var(--line); stroke-width: 1.2; }

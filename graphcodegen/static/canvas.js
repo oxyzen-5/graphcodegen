@@ -152,11 +152,19 @@ function renderCanvas() {
       edges.set(`${a}>${b}`, e);
     }
   }
+  // When the selected card has several links, each gets its own rainbow colour, ordered top to
+  // bottom by the card at the other end, so crossing lines are easy to tell apart.
+  const RAYS = 8;
+  const selEdges = [...edges.values()].filter((e) => e.a === state.nodeId || e.b === state.nodeId);
+  const other = (e) => pos[e.a === state.nodeId ? e.b : e.a];
+  selEdges.sort((p, q) => other(p).y - other(q).y || other(p).x - other(q).x);
+  const ray = new Map(selEdges.length > 1 ? selEdges.map((e, i) => [e, i % RAYS]) : []);
   for (const e of edges.values()) {
     const sel = e.a === state.nodeId || e.b === state.nodeId;
-    const marker = `url(#cv-arrow${sel ? "-sel" : ""})`;
+    const r = ray.get(e);
+    const marker = `url(#cv-arrow${r !== undefined ? `-r${r}` : sel ? "-sel" : ""})`;
     // Selected one-way links march from source to target; two-way links keep their two arrowheads.
-    const cls = `cv-link${sel ? " sel" : ""}${sel && !e.both ? " flow" : ""}`;
+    const cls = `cv-link${sel ? " sel" : ""}${r !== undefined ? ` r${r}` : ""}${sel && !e.both ? " flow" : ""}`;
     linkEdges.append(svg("path", { class: cls, d: linkPath(pos[e.a], pos[e.b]),
       "marker-end": marker, "marker-start": e.both ? marker : null },
       svg("title", {}, e.labels.join("\n"))));
@@ -169,7 +177,10 @@ function renderCanvas() {
     svg("marker", { id: "cv-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" },
       svg("path", { d: "M0,0 L10,5 L0,10 z", class: "cv-arrowhead" })),
     svg("marker", { id: "cv-arrow-sel", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" },
-      svg("path", { d: "M0,0 L10,5 L0,10 z", class: "cv-arrowhead sel" })));
+      svg("path", { d: "M0,0 L10,5 L0,10 z", class: "cv-arrowhead sel" })),
+    Array.from({ length: RAYS }, (_, i) =>
+      svg("marker", { id: `cv-arrow-r${i}`, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" },
+        svg("path", { d: "M0,0 L10,5 L0,10 z", class: `cv-arrowhead r${i}` }))));
   const board = svg("svg", { class: "cv", role: "img", "aria-label": `Graph of ${state.graph.project.name}` }, defs, world);
   const apply = () => world.setAttribute("transform", `translate(${cs.x},${cs.y}) scale(${cs.k})`);
   apply();
