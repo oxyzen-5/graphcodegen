@@ -4,6 +4,9 @@ repo), staging worktrees for in-flight generations, and run records.
     <home>/projects/<slug>/
         graph.json          the node graph (source of truth for intent)
         app/                generated code, its own git repo on branch main
+                            (absent for in-place imports: inplace.json points at the real folder)
+        inplace.json        {"path": the imported folder, "branch": the branch graphcodegen commits to}
+        files.json          manifest of owned files (imported projects; see summary.py)
         staging/<run_id>/   git worktree a generation writes into before review
         runs/<run_id>.json  generation run records
 """
@@ -12,9 +15,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from .models import ROOT_ID, Graph, Node, ProjectMeta, slugify
@@ -55,9 +60,28 @@ class Project:
     def __init__(self, path: Path):
         self.path = path
         self.slug = path.name
-        self.restored = False  # set when a project is reopened from a graphcodegen export
+        self.restored = False  # set when a project is reopened from a graphcodegen export or summary
         with Project._locks_guard:
             self.lock = Project._locks.setdefault(str(path.resolve()), threading.RLock())
+        self._inplace: dict | None = None
+        try:
+            self._inplace = json.loads((path / "inplace.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+
+    @property
+    def in_place(self) -> bool:
+        """True when graphcodegen works directly in the imported folder instead of a copy."""
+        return self._inplace is not None
+
+    @property
+    def branch(self) -> str:
+        """The branch accepted generations are committed to."""
+        return self._inplace["branch"] if self._inplace else "main"
+
+    def set_in_place(self, folder: Path, branch: str) -> None:
+        self._inplace = {"path": str(folder), "branch": branch}
+        _atomic_write(self.path / "inplace.json", json.dumps(self._inplace, indent=2) + "\n")
 
     @property
     def graph_path(self) -> Path:
@@ -65,7 +89,7 @@ class Project:
 
     @property
     def app_dir(self) -> Path:
-        return self.path / "app"
+        return Path(self._inplace["path"]) if self._inplace else self.path / "app"
 
     @property
     def staging_dir(self) -> Path:
@@ -80,6 +104,11 @@ class Project:
 
     def save(self, graph: Graph) -> None:
         _atomic_write(self.graph_path, graph.model_dump_json(indent=2) + "\n")
+        if self._inplace:
+            # The code and the graph live together, so the summary next to the code follows every change.
+            from .summary import write_summary  # local import: summary imports this module
+
+            write_summary(self.app_dir, graph)
 
 
 class Workspace:
@@ -98,6 +127,27 @@ class Workspace:
                 except ValueError:
                     continue
         return metas
+
+    def remove_project(self, project: Project) -> Path | None:
+        """Take a project off the list. The code is never deleted: an in-place project's code is the user's
+        folder (left as it is, summary included); code kept in the workspace is moved to <home>/removed/.
+        Returns where workspace code was moved, if any."""
+        kept = None
+        if not project.in_place and project.app_dir.is_dir():
+            kept = self.home / "removed" / f"{project.slug}-{time.strftime('%Y%m%d-%H%M%S')}"
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(project.app_dir), str(kept))
+        shutil.rmtree(project.path)
+        return kept
+
+    def in_place_project(self, folder: Path) -> Project | None:
+        """The project already working in place in this folder, if any."""
+        folder = folder.expanduser().resolve()
+        for p in sorted(self.projects_dir.iterdir()):
+            project = Project(p)
+            if project.in_place and (p / "graph.json").is_file() and project.app_dir.resolve() == folder:
+                return project
+        return None
 
     def project(self, slug: str) -> Project:
         if slug != slugify(slug) or not slug:

@@ -59,7 +59,7 @@ class ProjectMeta(BaseModel):
     name: str
     description: str
     target: str = "python-fastapi"
-    # Set for projects made by importing an existing codebase (the original path; never written to).
+    # Set for projects made by importing an existing codebase (the folder; in place it is the app itself).
     imported_from: str | None = None
 
 

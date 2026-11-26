@@ -90,6 +90,28 @@ The search box in the top bar (press **/**) finds nodes two ways:
   nodes to open and says why. Results are highlighted on the canvas; clicking one opens that node's editor (in
   place, in full screen).
 
+## Import existing code
+
+**Import existing code** takes a folder on this computer. By default graphcodegen works **in place**:
+
+- The folder itself is the app. Accepted diffs are committed to the branch that was checked out at import
+  (author `graphcodegen`, subject `graphcodegen: generate <node>`); your git config is not changed.
+  A folder that is not a git repository gets `git init` and a first commit (dependency and build folders are
+  kept out through `.git/info/exclude`).
+- **Generate** and **Accept** refuse while tracked files have uncommitted changes, or while another branch is
+  checked out: graphcodegen never commits your work in progress.
+- The graph is saved in `<folder>/graphcodegen_summary/` (left untracked; commit or ignore it as you like) after
+  every change: `graph.json`, `graph.mmd`, and `files.json`, each owned file's modified time, size and content hash
+  when the graph last matched it.
+- Importing a folder that has a summary reopens that graph without re-reading the code. Importing a folder
+  graphcodegen already works in reopens that project.
+- A file whose content no longer matches `files.json` marks its node **✎ changed** (a new modified time alone, as
+  after a clone or checkout, does not count). A banner lists changed cards and new files; **Rescan changed** has
+  Claude re-read only those cards and update their text, and gives new files to the root card.
+
+Tick **Work on a copy instead** for the old behaviour: the code is copied into the workspace and the original folder
+only gets `graphcodegen_summary/`, written after the first scan.
+
 ## Export and reopen
 
 **Export…** (on the app's top node, and in the canvas toolbar) saves a project to a folder of your choice, or as a
@@ -118,4 +140,4 @@ not make as a hand edit: the node that owns the file shows **✎ code edited by 
 ```
 
 Layout: `graphcodegen/models.py` (graph IR), `store.py` (workspace + git), `llm.py` (Claude Code runner + fake),
-`planner.py`, `generator.py`, `testrun.py` (review-time pytest), `handedits.py` (hand-edit tracking and spec sync), `importer.py` (codebase import), `export.py` (export / reopen), `search.py` (find nodes from a question), `targets.py` (stack conventions), `server.py` (API), `static/` (UI: `app.js` cards view, `canvas.js` SVG canvas).
+`planner.py`, `generator.py`, `testrun.py` (review-time pytest), `handedits.py` (hand-edit tracking and spec sync), `importer.py` (codebase import), `summary.py` (graphcodegen_summary and the changed-file manifest), `export.py` (export / reopen), `search.py` (find nodes from a question), `targets.py` (stack conventions), `server.py` (API), `static/` (UI: `app.js` cards view, `canvas.js` SVG canvas).

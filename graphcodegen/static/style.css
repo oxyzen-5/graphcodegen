@@ -84,6 +84,10 @@ h2 { font-size: 15px; margin: 24px 0 10px; color: var(--quiet); font-weight: 600
 .projects { display: grid; gap: 8px; max-width: 640px; }
 .projects a { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; color: var(--ink); }
 .projects a:hover { border-color: var(--accent); }
+.project-row { display: flex; gap: 8px; align-items: stretch; }
+.project-row a { flex: 1; min-width: 0; }
+.project-row .remove { flex: none; width: 40px; padding: 0; color: var(--quiet); }
+.project-row .remove:hover:not(:disabled) { color: var(--failed); border-color: var(--failed); }
 
 .focus { display: grid; gap: 10px; }
 .focus .title { font-size: 18px; font-weight: 600; }
@@ -207,6 +211,10 @@ svg.cv.panning { cursor: grabbing; }
 
 /* hand edits */
 .hand { font-size: 12px; color: var(--hunk); }
+.changes-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between;
+  border: 1px solid var(--stale); border-radius: var(--radius); padding: 8px 12px; margin-bottom: 12px; font-size: 13px; }
+label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+label.check input { width: auto; }
 .hand-box { border: 1px dashed var(--hunk); border-radius: 8px; padding: 10px; display: grid; gap: 8px; font-size: 13px; }
 .cv-hand { font: 13px system-ui, sans-serif; fill: var(--hunk); }
 .cv-checks li.info::marker { color: var(--hunk); }

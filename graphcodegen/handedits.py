@@ -4,16 +4,22 @@ graphcodegen's own commits have subjects starting with "graphcodegen:". Any othe
 touched a file a node owns is a hand edit, unless the node has acknowledged that commit (after
 its spec was updated to describe the edit). Uncommitted changes in the app are committed as a
 hand edit before each generation and acceptance, so they are never lost and always detected.
+
+Projects that work in place (in the user's own repository) never commit the user's changes: Generate
+and Accept refuse while tracked files have uncommitted changes, and a node counts as changed when its
+files' content differs from the manifest (summary.py), committed or not.
 """
 
 from __future__ import annotations
 
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 from .llm import LLM
 from .models import Graph
 from .store import Project, git
+from .summary import SUMMARY_DIR, changed_files, has_manifest, record_files
 
 GRAPHCODEGEN_PREFIX = "graphcodegen:"
 # Commits made before the rename from "graphgen" still count as the tool's own.
@@ -31,6 +37,41 @@ class LastCommit:
         return self.subject.startswith(OWN_PREFIXES)
 
 
+class DirtyRepoError(ValueError):
+    pass
+
+
+def current_branch(app_dir: Path) -> str | None:
+    """The checked-out branch, or None for a detached HEAD."""
+    return git(app_dir, "symbolic-ref", "-q", "--short", "HEAD", check=False).strip() or None
+
+
+def ensure_clean(project: Project) -> None:
+    """In-place projects: the folder must be on its branch with no uncommitted changes to tracked files."""
+    branch = current_branch(project.app_dir)
+    if branch != project.branch:
+        raise DirtyRepoError(
+            f"{project.app_dir} is on {branch or 'a detached HEAD'}, but graphcodegen commits to {project.branch}; "
+            f"check out {project.branch} first"
+        )
+    dirty = git(project.app_dir, "status", "--porcelain", "--untracked-files=no", "--", ".",
+                f":(exclude){SUMMARY_DIR}").strip()  # fmt: skip
+    if dirty:
+        files = [line[3:] for line in dirty.splitlines()]
+        more = f" and {len(files) - 5} more" if len(files) > 5 else ""
+        raise DirtyRepoError(
+            f"{project.app_dir} has uncommitted changes ({', '.join(files[:5])}{more}); commit or stash them first"
+        )
+
+
+def prepare_app(project: Project) -> None:
+    """Before generating or accepting: copies commit stray edits as a hand edit; in place, they must be committed."""
+    if project.in_place:
+        ensure_clean(project)
+    else:
+        commit_hand_edits(project.app_dir)
+
+
 def commit_hand_edits(app_dir: Path) -> str | None:
     """Commit any uncommitted changes in the app as a hand edit; returns the new commit sha."""
     if not git(app_dir, "status", "--porcelain").strip():
@@ -42,7 +83,7 @@ def commit_hand_edits(app_dir: Path) -> str | None:
 
 def last_commits(app_dir: Path) -> dict[str, LastCommit]:
     """file -> the newest non-merge commit on main that touched it (one git call for all files)."""
-    out = git(app_dir, "log", "main", "--no-merges", "--format=%x01%H%x02%s", "--name-only")
+    out = git(app_dir, "log", "HEAD", "--no-merges", "--format=%x01%H%x02%s", "--name-only")
     result: dict[str, LastCommit] = {}
     current: LastCommit | None = None
     for line in out.splitlines():
@@ -57,7 +98,7 @@ def last_commits(app_dir: Path) -> dict[str, LastCommit]:
 def uncommitted(app_dir: Path) -> set[str]:
     """Paths with uncommitted changes in the app (edited, added or deleted)."""
     out = set()
-    for line in git(app_dir, "status", "--porcelain", "--untracked-files=all").splitlines():
+    for line in git(app_dir, "status", "--porcelain", "--untracked-files=all", "--", ".", f":(exclude){SUMMARY_DIR}").splitlines():
         path = line[3:]
         if " -> " in path:  # rename: count both sides
             old, _, path = path.partition(" -> ")
@@ -82,16 +123,55 @@ def hand_edited(graph: Graph, app_dir: Path) -> dict[str, list[str]]:
     return out
 
 
-def diff_since_generation(app_dir: Path, files: list[str]) -> str:
-    """For each file, the diff from the last graphcodegen commit that touched it to main."""
+def node_changes(project: Project, graph: Graph) -> dict[str, list[str]]:
+    """node id -> owned files changed outside graphcodegen since the node's text last matched them."""
+    changed = changed_files(project, graph)
+    if project.in_place:
+        return changed  # content against the manifest; the user's own commits are not hand edits by themselves
+    out = hand_edited(graph, project.app_dir)
+    for nid, files in changed.items():
+        out[nid] = sorted(set(out.get(nid, [])) | set(files))
+    return out
+
+
+def diff_since_generation(app_dir: Path, files: list[str], acked: dict[str, str] | None = None) -> str:
+    """For each file, the diff from the version the node's text last described to the file on disk.
+
+    That version is the newer of the last graphcodegen commit touching the file and the commit the
+    node acknowledged (at import, or when its text was updated from the code).
+    """
+    acked = acked or {}
     parts = []
     for f in files:
-        base = git(app_dir, "log", "main", "-1", "--format=%H", "-E", "--grep=^(graphcodegen|graphgen):", "--", f).strip()
+        bases = [b for b in (
+            git(app_dir, "log", "HEAD", "-1", "--format=%H", "-E", "--grep=^(graphcodegen|graphgen):", "--", f).strip(),
+            acked.get(f, ""),
+        ) if b and _git_ok(app_dir, "cat-file", "-e", f"{b}^{{commit}}")]  # fmt: skip
+        base = _newest(app_dir, bases)
         if base:
-            parts.append(git(app_dir, "diff", "--no-color", base, "main", "--", f))
+            parts.append(git(app_dir, "diff", "--no-color", base, "--", f) or f"(no change to {f} since {base[:8]})")
         else:
-            parts.append(f"(no generated version of {f}; current content)\n" + git(app_dir, "show", f"main:{f}"))
+            path = app_dir / f
+            text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else "(deleted)"
+            parts.append(f"(no earlier version of {f} recorded; current content)\n{text}")
     return "\n".join(p for p in parts if p.strip())
+
+
+def _newest(app_dir: Path, shas: list[str]) -> str | None:
+    """Of commits on one line of history, the newest (a descendant of the others)."""
+    best = None
+    for sha in shas:
+        if best is None:
+            best = sha
+            continue
+        if _git_ok(app_dir, "merge-base", "--is-ancestor", best, sha):
+            best = sha
+    return best
+
+
+def _git_ok(cwd: Path, *args: str) -> bool:
+    """True when a git command exits 0 (for checks that print nothing)."""
+    return subprocess.run(["git", "-c", "safe.directory=*", *args], cwd=cwd, capture_output=True).returncode == 0
 
 
 # ---- update a node's spec from hand edits ---------------------------------------------------
@@ -117,13 +197,14 @@ SPEC_SYSTEM = (
 def propose_spec(project: Project, node_id: str, llm: LLM) -> dict:
     """Ask Claude for a node spec that also describes the hand edits made to its files."""
     with project.lock:
-        commit_hand_edits(project.app_dir)
+        if not project.in_place:
+            commit_hand_edits(project.app_dir)
         graph = project.load()
         node = graph.get(node_id)
-        files = hand_edited(graph, project.app_dir).get(node_id, [])
+        files = node_changes(project, graph).get(node_id, [])
         if not files:
             raise ValueError(f"{node.title} has no hand edits to describe")
-        diff = diff_since_generation(project.app_dir, files)
+        diff = diff_since_generation(project.app_dir, files, node.hand_ack)
     prompt = f"""Node: {node.id} ({node.title})
 Current spec:
 {node.spec}
@@ -152,13 +233,20 @@ change behaviour, return the current spec unchanged with changed=false."""
 def apply_spec(project: Project, node_id: str, spec: str) -> Graph:
     """Adopt a spec that describes the current code: acknowledge the hand edits and mark the node generated."""
     with project.lock:
-        commit_hand_edits(project.app_dir)
+        if not project.in_place:
+            commit_hand_edits(project.app_dir)
         graph = project.load()
         node = graph.get(node_id)
         was_generated = node.status() == "generated"
         commits = last_commits(project.app_dir)
-        for f in hand_edited(graph, project.app_dir).get(node_id, []):
-            node.hand_ack[f] = commits[f].sha
+        files = node_changes(project, graph).get(node_id, [])
+        for f in files:
+            if f in commits:
+                node.hand_ack[f] = commits[f].sha
+        # Deleted files are no longer the node's; the rest now match its text as they are on disk.
+        node.owns = [f for f in node.owns if f not in files or (project.app_dir / f).is_file()]
+        if has_manifest(project):
+            record_files(project, files)
         node.spec = spec
         node.failed = False
         # The new spec describes the code as it now is, so a node that was in step stays in step.

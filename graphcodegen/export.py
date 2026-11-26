@@ -47,12 +47,15 @@ def export_project(project: Project, dest: Path) -> dict:
     dest.parent.mkdir(parents=True, exist_ok=True)
 
     with project.lock:
-        commit_hand_edits(project.app_dir)  # edits made in the app are part of the export
+        if not project.in_place:  # in place, the user's uncommitted work stays theirs and out of the export
+            commit_hand_edits(project.app_dir)  # edits made in the app are part of the export
         graph = project.load()
         if dest.exists():
             dest.rmdir()
-        git(dest.parent, "clone", "-q", "--no-hardlinks", "-b", "main", "-u", "git -c safe.directory='*' upload-pack",
+        git(dest.parent, "clone", "-q", "--no-hardlinks", "-b", project.branch, "-u", "git -c safe.directory='*' upload-pack",
             str(project.app_dir), dest.name)  # fmt: skip
+        if project.branch != "main":
+            git(dest, "checkout", "-q", "-B", "main")
     git(dest, "remote", "remove", "origin", check=False)
 
     meta = dest / GRAPH_DIR

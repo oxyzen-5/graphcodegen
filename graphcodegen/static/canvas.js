@@ -224,6 +224,8 @@ function renderCanvas() {
   }
   while (stage.nextSibling) stage.nextSibling.remove();
   while (stage.previousSibling) stage.previousSibling.remove();
+  const banner = changesBanner();
+  if (banner) main.insertBefore(banner, stage);
   stage.classList.toggle("max", !!cs.max);
   document.body.classList.toggle("cv-maximized", !!cs.max);
   stage.replaceChildren(toolbar, el("div", { class: "cv-wrap" }, board, infoCard(node)));

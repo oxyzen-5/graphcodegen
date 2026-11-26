@@ -39,7 +39,7 @@ def test_export_folder_and_reopen(tmp_path: Path):
 
     # Importing the export reopens the project with its graph; no scan, no hand edits.
     calls = len(llm.calls)
-    res = c.post("/api/projects/import", json={"name": "Calc again", "path": str(dest)}).json()
+    res = c.post("/api/projects/import", json={"name": "Calc again", "path": str(dest), "work_on_copy": True}).json()
     assert res["restored"] and res["job"]["status"] == "done"
     assert len(llm.calls) == calls
     before = {n["id"]: n for n in c.get(f"/api/projects/{slug}").json()["nodes"]}

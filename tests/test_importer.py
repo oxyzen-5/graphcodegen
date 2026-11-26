@@ -36,7 +36,7 @@ def client(tmp_path: Path, llm=None):
 def test_import_git_repo_and_drill_down(tmp_path: Path):
     src = make_repo(tmp_path, with_git=True)
     c = client(tmp_path)
-    res = c.post("/api/projects/import", json={"name": "Legacy", "path": str(src)})
+    res = c.post("/api/projects/import", json={"name": "Legacy", "path": str(src), "work_on_copy": True})
     assert res.status_code == 201, res.text
     slug, job = res.json()["slug"], res.json()["job"]
     assert job["status"] == "done", job["error"]
@@ -53,7 +53,9 @@ def test_import_git_repo_and_drill_down(tmp_path: Path):
     project = Workspace(tmp_path / "home").project(slug)
     assert git(project.app_dir, "rev-parse", "--abbrev-ref", "HEAD").strip() == "main"
     assert not (project.app_dir / "node_modules").exists()
-    assert git(src, "status", "--porcelain") == ""  # original untouched
+    # The original only gains the summary (untracked), so importing it again needs no scan.
+    assert git(src, "status", "--porcelain") == "?? graphcodegen_summary/\n"
+    assert (src / "graphcodegen_summary" / "graph.json").is_file()
 
     # Drill-down on imported code splits the node's files between subnodes.
     job = c.post(f"/api/projects/{slug}/nodes/app.api/expand").json()["job"]
@@ -75,7 +77,7 @@ def test_import_git_repo_and_drill_down(tmp_path: Path):
 def test_import_plain_directory(tmp_path: Path):
     src = make_repo(tmp_path, with_git=False)
     c = client(tmp_path)
-    slug = c.post("/api/projects/import", json={"name": "Plain", "path": str(src)}).json()["slug"]
+    slug = c.post("/api/projects/import", json={"name": "Plain", "path": str(src), "work_on_copy": True}).json()["slug"]
     project = Workspace(tmp_path / "home").project(slug)
     assert not (project.app_dir / "node_modules").exists()
     assert hand_edited(project.load(), project.app_dir) == {}

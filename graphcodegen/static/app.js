@@ -175,13 +175,14 @@ async function renderHome() {
 
   const impName = el("input", { placeholder: "Name, e.g. Billing service", maxlength: "80" });
   const impPath = el("input", { placeholder: "Folder on this computer, e.g. ~/code/billing" });
+  const impCopy = el("input", { type: "checkbox" });
   const imp = el("button", {}, "Import code");
   imp.addEventListener("click", async () => {
     if (!impName.value.trim() || !impPath.value.trim()) return toast("Give the code a name and its folder.");
     imp.disabled = true;
     try {
-      const res = await api("POST", "/api/projects/import", { name: impName.value, path: impPath.value });
-      if (res.restored) toast("That folder is a graphcodegen export: reopened it with its graph.");
+      const res = await api("POST", "/api/projects/import", { name: impName.value, path: impPath.value, work_on_copy: impCopy.checked });
+      if (res.restored) toast("Reopened the saved graph for that folder (no re-scan). Changed files show as changed.");
       else await waitJob(res.job, `Reading ${impName.value.trim()}…`,
         "Claude Code reads the code (it never changes it) and maps it into nodes. Large codebases take a few minutes.");
       go(res.slug, "app", "cards");
@@ -203,8 +204,9 @@ async function renderHome() {
     el("div", { class: "panel newapp" },
       el("label", {}, "Name", impName),
       el("label", {}, "Folder", impPath),
+      el("label", { class: "check" }, impCopy, "Work on a copy instead (your folder only gets the graph summary)"),
       el("div", { class: "row" }, imp,
-        el("span", { class: "muted" }, "graphcodegen works on a copy; your folder is never changed. Editing a node's text then changes the code through reviewed diffs."))),
+        el("span", { class: "muted" }, "graphcodegen works in the folder itself: accepted diffs are committed to its current git branch, and the graph is saved in graphcodegen_summary/ so the next import is instant."))),
     el("h2", {}, "Your apps"),
     el("div", { class: "projects", id: "projects" }, el("span", { class: "muted" }, "Loading…"))
   );
@@ -216,14 +218,32 @@ async function renderHome() {
     list.replaceChildren(
       ...(projects.length
         ? projects.map((p) =>
-            el("a", { href: `#/p/${encodeURIComponent(p.slug)}/app` },
-              el("strong", {}, p.name), p.imported_from ? el("span", { class: "chip imported" }, "imported") : null,
-              el("div", { class: "muted" }, p.description)))
+            el("div", { class: "project-row" },
+              el("a", { href: `#/p/${encodeURIComponent(p.slug)}/app` },
+                el("strong", {}, p.name), p.imported_from ? el("span", { class: "chip imported" }, "imported") : null,
+                el("div", { class: "muted" }, p.description)),
+              el("button", { class: "remove", title: `Remove ${p.name} from this list (the code is kept)`,
+                "aria-label": `Remove ${p.name} from the list`, onclick: () => removeProject(p) }, "✕")))
         : [el("span", { class: "muted" }, "No apps yet.")])
     );
   } catch (err) {
     toast(err.message);
   }
+}
+
+// Remove an app from the list. Its code is never deleted.
+async function removeProject(p) {
+  const where = p.in_place
+    ? `Its code in ${p.code_dir} is not touched (graphcodegen_summary/ stays too, so importing the folder again reopens the graph).`
+    : "Its code is kept: it moves to the removed/ folder in graphcodegen's workspace.";
+  if (!window.confirm(`Remove "${p.name}" from your apps?\n\n${where}`)) return;
+  try {
+    const res = await api("DELETE", `/api/projects/${encodeURIComponent(p.slug)}`);
+    toast(res.kept_code ? `Removed. Code kept in ${res.kept_code}` : `Removed "${p.name}" from the list.`);
+  } catch (err) {
+    toast(`Could not remove: ${err.message}`);
+  }
+  renderHome();
 }
 
 // ---------- project ----------
@@ -294,6 +314,7 @@ function renderCards() {
   const children = node.children.map((id) => state.byId[id]).filter(Boolean);
 
   main.replaceChildren(
+    ...[changesBanner()].filter(Boolean),
     focusPanel(node),
     el("h2", {}, children.length ? `Subnodes of ${node.title}` : "Subnodes"),
     el("div", { class: "grid" },
@@ -354,10 +375,42 @@ function codeLocation() {
       toast(g.code_dir);
     }
   });
+  if (g.in_place) {
+    return el("div", { class: "code-location" },
+      el("span", { class: "muted" }, "Working in place in"), el("code", {}, g.code_dir), copy,
+      el("span", { class: "muted" }, `· accepted diffs are committed to branch ${g.branch}; the graph is saved in graphcodegen_summary/.`));
+  }
   return el("div", { class: "code-location" },
     el("span", { class: "muted" }, files > 2 ? `Code (${files} files) is saved in` : "Code will be saved in"),
     el("code", {}, g.code_dir), copy,
     el("span", { class: "muted" }, "· a git repository with one commit per accepted generation; use Export… to save a copy elsewhere."));
+}
+
+// Code changed outside graphcodegen since the graph last matched it: which cards, and a rescan of just those.
+function changesBanner() {
+  const g = state.graph;
+  const changed = g.nodes.filter((n) => n.hand_edited && n.hand_edited.length);
+  const added = g.new_files || [];
+  if (!changed.length && !added.length) return null;
+  const parts = [];
+  if (changed.length) parts.push(`${changed.length} card${changed.length === 1 ? "'s" : "s'"} code changed since the graph last matched it`);
+  if (added.length) parts.push(`${added.length} new file${added.length === 1 ? "" : "s"}`);
+  const list = [...changed.map((n) => `${n.title}: ${n.hand_edited.join(", ")}`), ...added.map((f) => `new: ${f}`)].join("\n");
+  const btn = el("button", { onclick: rescanChanged, title: "Claude re-reads only the changed cards' code and updates their text; new files go to the root card" }, "Rescan changed");
+  return el("div", { class: "changes-banner", title: list }, el("span", {}, "✎ ", parts.join(" · ")), btn);
+}
+
+async function rescanChanged() {
+  try {
+    const res = await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/rescan-changed`);
+    const job = await waitJob(res.job, "Re-reading the changed code…", "Only cards whose files changed are re-read.");
+    const r = job.result || {};
+    toast(`Updated ${(r.updated || []).length} card(s)` + ((r.failed || []).length ? `, ${(r.failed || []).length} failed` : "") + ".");
+  } catch (err) {
+    toast(`Rescan failed: ${err.message}`);
+  }
+  await loadGraph(state.slug);
+  renderProject();
 }
 
 function card(node) {

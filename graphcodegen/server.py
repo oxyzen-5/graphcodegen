@@ -17,13 +17,14 @@ from pydantic import BaseModel, Field
 
 from .generator import ActiveRunError, Generator
 from .export import ExportError, export_project, export_zip
-from .handedits import apply_spec, hand_edited, propose_spec
+from .handedits import apply_spec, node_changes, propose_spec
 from .search import search as search_nodes
-from .importer import ImportError_, create_imported_project, expand_imported_node, scan_project
+from .importer import ImportError_, create_imported_project, expand_imported_node, list_files, rescan_changed, scan_project
+from .summary import SUMMARY_DIR, new_files
 from .llm import LLM
 from .models import Graph, Link
 from .planner import expand_node, plan_app
-from .store import Project, Workspace, git
+from .store import Project, Workspace
 from .testrun import TestRunner
 
 STATIC = Path(__file__).parent / "static"
@@ -87,6 +88,8 @@ class NodePatch(BaseModel):
 class ImportRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     path: str = Field(min_length=1, max_length=4096)
+    # Work on a copy in the workspace instead of in the folder itself.
+    work_on_copy: bool = False
 
 
 class ExportRequest(BaseModel):
@@ -161,7 +164,23 @@ def create_app(
 
     @app.get("/api/projects")
     def list_projects() -> list[dict]:
-        return [m.model_dump() for m in workspace.list_projects()]
+        out = []
+        for m in workspace.list_projects():
+            project = workspace.project(m.slug)
+            out.append({**m.model_dump(), "in_place": project.in_place, "code_dir": str(project.app_dir)})
+        return out
+
+    @app.delete("/api/projects/{slug}")
+    def delete_project(slug: str) -> dict:
+        """Remove a project from the list; its code is kept (in place: untouched; otherwise moved aside)."""
+        project = project_or_404(slug)
+        with project.lock:
+            active = generator.active_run(project)
+            if active and generator.is_working(active):
+                raise HTTPException(409, "a generation is running for this app; wait for it to finish, then reject it")
+            generator.discard_active(project)
+            kept = workspace.remove_project(project)
+        return {"slug": slug, "kept_code": str(kept) if kept else None}
 
     @app.post("/api/projects", status_code=201)
     def new_project(body: NewProject) -> dict:
@@ -171,9 +190,9 @@ def create_app(
 
     @app.post("/api/projects/import", status_code=201)
     def import_project(body: ImportRequest) -> dict:
-        """Copy an existing codebase into the workspace, then scan it into nodes in a job."""
+        """Import an existing codebase (in place, or as a copy), then scan it into nodes in a job."""
         try:
-            project = create_imported_project(workspace, body.name.strip(), Path(body.path.strip()))
+            project = create_imported_project(workspace, body.name.strip(), Path(body.path.strip()), copy=body.work_on_copy)
         except (ImportError_, OSError) as exc:
             raise HTTPException(400, str(exc)) from None
         except Exception as exc:  # noqa: BLE001 - e.g. git clone failing
@@ -222,13 +241,24 @@ def create_app(
         project = project_or_404(slug)
         with project.lock:
             graph = project.load()
-            view = graph_view(graph, hand_edited(graph, project.app_dir))
+            view = graph_view(graph, node_changes(project, graph))
             # Where the generated code lives, so the UI can tell people where to find it.
             view["code_dir"] = str(project.app_dir.resolve())
-            view["code_files"] = len([f for f in git(project.app_dir, "ls-files").splitlines() if f])
+            listed = list_files(project.app_dir)
+            view["code_files"] = len(listed)
+            view["in_place"] = project.in_place
+            view["branch"] = project.branch if project.in_place else None
+            view["summary_dir"] = str(project.app_dir.resolve() / SUMMARY_DIR) if project.in_place else None
+            view["new_files"] = new_files(project, graph, listed)
         active = generator.active_run(project)
         view["active_run"] = active.model_dump() if active else None
         return view
+
+    @app.post("/api/projects/{slug}/rescan-changed")
+    def rescan(slug: str) -> dict:
+        """Re-read only the nodes whose code changed since their text last matched it."""
+        project = project_or_404(slug)
+        return {"job": jobs.start("rescan", lambda emit: rescan_changed(project, llm, emit), background=background, progress=True)}
 
     @app.get("/api/projects/{slug}/export/mermaid", response_class=PlainTextResponse)
     def export_mermaid(slug: str) -> PlainTextResponse:
@@ -312,7 +342,7 @@ def create_app(
             node_or_404(project.load(), node_id)
         try:
             run = generator.start(project, node_id, background=background)
-        except ActiveRunError as exc:
+        except (ActiveRunError, ValueError) as exc:  # ValueError: an in-place folder with uncommitted changes
             raise HTTPException(409, str(exc)) from None
         return generator.get_run(project, run.id).model_dump()
 

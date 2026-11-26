@@ -1,8 +1,13 @@
 """Codebase import: an existing repository -> a graphcodegen project whose nodes describe the code.
 
-The source is copied into the workspace (git clone when it is a repository, a plain copy
-otherwise), so graphcodegen never writes to the original. Claude Code reads the copy with read-only
-tools and maps it into a node tree: each node gets a spec describing what the code does, the
+By default graphcodegen works in place: the imported folder itself is the app (a folder that is not
+a git repository gets `git init` and a first commit), accepted generations are committed to the
+branch that was checked out, and the graph is kept in <folder>/graphcodegen_summary (summary.py).
+With copy=True the source is copied into the workspace instead (git clone when it is a repository,
+a plain copy otherwise) and the original is only written to for its summary.
+
+Importing a folder that has a summary (or a graphcodegen export) reopens that graph instead of
+scanning. Otherwise Claude Code reads the code with read-only tools and maps it into a node tree: each node gets a spec describing what the code does, the
 files it owns and its contract. Nodes start as "generated" because the code already matches
 their text; editing a node's text then changes the existing code through reviewed diffs.
 """
@@ -12,16 +17,18 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from .handedits import last_commits
+from .handedits import apply_spec, current_branch, last_commits, node_changes, propose_spec
 from .llm import READ_TOOLS, LLM, ProgressFn
 from .models import ROOT_ID, Graph, Node, ProjectMeta, slugify
 from .planner import SPEC_RULES, _resolve_links
 from .store import Project, Workspace, git
+from .summary import SUMMARY_DIR, file_state, new_files, read_summary, record_files, save_manifest, write_summary
 
 # Never copied from a non-git source, and never listed for the scan.
 SKIP_DIRS = {
     ".git", ".hg", ".svn", "node_modules", ".venv", "venv", "env", "__pycache__", ".mypy_cache",
     ".pytest_cache", ".ruff_cache", ".tox", "dist", "build", ".next", ".idea", ".vscode", "target",
+    SUMMARY_DIR,
 }  # fmt: skip
 MAX_LISTED_FILES = 1500
 
@@ -92,16 +99,45 @@ def copy_source(source: Path, dest: Path) -> None:
     git(dest, "config", "user.email", "graphcodegen@localhost")
 
 
+def init_in_place(folder: Path) -> str:
+    """Make sure folder is a git repository on a branch; returns the branch graphcodegen will commit to."""
+    if not (folder / ".git").exists():
+        git(folder, "init", "-q", "-b", "main")
+        # Keep dependency and build folders out of the first commit without adding a .gitignore.
+        exclude = folder / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        with exclude.open("a", encoding="utf-8") as f:
+            f.write("".join(f"{d}/\n" for d in sorted(SKIP_DIRS - {".git"})))
+        git(folder, "add", "-A")
+        git(folder, "-c", "user.name=graphcodegen", "-c", "user.email=graphcodegen@localhost",
+            "commit", "-q", "--allow-empty", "-m", "graphcodegen: import of existing code")  # fmt: skip
+    branch = current_branch(folder)
+    if not branch:
+        raise ImportError_(f"{folder} is on a detached HEAD; check out the branch graphcodegen should commit to")
+    if not git(folder, "rev-parse", "--verify", "-q", "HEAD", check=False).strip():
+        raise ImportError_(f"{folder} has no commits yet; commit the code first")
+    return branch
+
+
 def list_files(app_dir: Path) -> list[str]:
     files = [f for f in git(app_dir, "ls-files").splitlines() if f and not set(Path(f).parts) & SKIP_DIRS]
     return sorted(files)
 
 
-def create_imported_project(workspace: Workspace, name: str, source: Path) -> Project:
-    """Make the project folder and copy the code in; the graph has only a root until scan_project runs."""
+def create_imported_project(workspace: Workspace, name: str, source: Path, copy: bool = False) -> Project:
+    """Make the project (in place, or with a copy of the code); the graph has only a root until scan_project runs.
+
+    A folder that already has a graphcodegen summary or export is reopened with that graph instead
+    (project.restored), and a folder graphcodegen already works in reopens that project.
+    """
     source = source.expanduser().resolve()
     if not source.is_dir():
         raise ImportError_(f"{source} is not a directory")
+    if not copy:
+        existing = workspace.in_place_project(source)
+        if existing is not None:
+            existing.restored = True
+            return existing
     base = slugify(name) or "app"
     slug, i = base, 2
     while (workspace.projects_dir / slug).exists():
@@ -111,19 +147,26 @@ def create_imported_project(workspace: Workspace, name: str, source: Path) -> Pr
     path.mkdir(parents=True)
     project = Project(path)
     try:
-        copy_source(source, project.app_dir)
+        if copy:
+            copy_source(source, project.app_dir)
+        else:
+            project.set_in_place(source, init_in_place(source))
     except Exception:
         shutil.rmtree(path, ignore_errors=True)
         raise
 
     from .export import exported_graph  # local import: export uses handedits, which this module also uses
 
-    saved = exported_graph(source)
+    summary = read_summary(source)
+    saved, manifest = summary if summary else (exported_graph(source), {})
     if saved is not None:
-        # A graphcodegen export: reopen it with its graph (texts, links, ownership, status) instead of scanning.
+        # A summary or export: reopen its graph (texts, links, ownership, status) instead of scanning.
         saved.project.slug = slug
         saved.project.name = name
+        saved.project.imported_from = str(source)
         project.save(saved)
+        if manifest:
+            save_manifest(project, manifest)
         project.restored = True
         return project
     graph = Graph(
@@ -226,7 +269,45 @@ def record_scan(project: Project, result: dict, known_files: set[str]) -> Graph:
             # The imported history is not graphcodegen's, so acknowledge it: only later edits count as hand edits.
             n.hand_ack = {f: commits[f].sha for f in n.owns if f in commits}
         project.save(graph)
+        # The graph now describes every file as it is: remember them, to notice later changes.
+        manifest = {f: st for f in sorted(known_files) if (st := file_state(project.app_dir / f))}
+        save_manifest(project, manifest)
+        if not project.in_place and graph.project.imported_from:
+            # Copies: leave the summary next to the original, so importing it again needs no scan.
+            try:
+                write_summary(Path(graph.project.imported_from), graph, manifest)
+            except OSError:
+                pass  # a read-only source just has no summary
         return graph
+
+
+def rescan_changed(project: Project, llm: LLM, on_event: ProgressFn | None = None) -> dict:
+    """Re-read only the nodes whose files changed (and give new files to the root), updating their text."""
+    emit = on_event or (lambda _m: None)
+    with project.lock:
+        graph = project.load()
+        changes = node_changes(project, graph)
+        added = new_files(project, graph, list_files(project.app_dir))
+        titles = {n.id: n.title for n in graph.nodes}
+    updated, unchanged, failed = [], [], []
+    for node_id, files in changes.items():
+        emit(f"Re-reading {titles.get(node_id, node_id)} ({len(files)} changed file{'s' if len(files) != 1 else ''})")
+        try:
+            proposal = propose_spec(project, node_id, llm)
+            apply_spec(project, node_id, proposal["spec"])
+            (updated if proposal["changed"] else unchanged).append(node_id)
+        except Exception as exc:  # noqa: BLE001 - one node failing must not stop the others
+            emit(f"Could not re-read {titles.get(node_id, node_id)}: {exc}")
+            failed.append(node_id)
+    if added:
+        emit(f"{len(added)} new file{'s' if len(added) != 1 else ''} added to the root node")
+        with project.lock:
+            graph = project.load()
+            root = graph.get(graph.root)
+            root.owns = sorted(set(root.owns) | set(added))
+            project.save(graph)
+            record_files(project, added)
+    return {"updated": updated, "unchanged": unchanged, "failed": failed, "new_files": added}
 
 
 def import_brief(graph: Graph) -> str:

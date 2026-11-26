@@ -71,8 +71,8 @@ def code_hits(project: Project, graph: Graph, words: list[str]) -> dict[str, lis
     args = ["grep", "-l", "-i", "-I", "-F"]
     for w in words:
         args += ["-e", w]
-    files = [f for f in git(project.app_dir, *args, "main", "--", check=False).splitlines() if f]
-    files = [f.split(":", 1)[1] if f.startswith("main:") else f for f in files]
+    files = [f for f in git(project.app_dir, *args, "HEAD", "--", check=False).splitlines() if f]
+    files = [f.split(":", 1)[1] if f.startswith("HEAD:") else f for f in files]
     owners = graph.owner_of()
     hits: dict[str, list[str]] = {}
     for f in files:

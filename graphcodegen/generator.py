@@ -16,10 +16,15 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .handedits import commit_hand_edits, hand_edited
+from .handedits import node_changes, prepare_app
 from .llm import LLM
 from .models import Graph
 from .store import GitError, Project, git, write_json
+from .summary import has_manifest, record_files
+
+# graphcodegen's commits carry its own identity without touching the repository's git config
+# (in-place projects are the user's own repository).
+AS_GRAPHCODEGEN = ("-c", "user.name=graphcodegen", "-c", "user.email=graphcodegen@localhost")
 from .targets import target_brief
 from .importer import import_brief
 from .testrun import TestResult, TestRunner
@@ -92,6 +97,8 @@ class Run(BaseModel):
     # node id -> its files that were edited by hand (at run start); and those this run changes.
     hand_edited: dict[str, list[str]] = Field(default_factory=dict)
     hand_touched: list[str] = Field(default_factory=list)
+    # The commit the run's worktree started from; diffs are against it.
+    base: str = "main"
     # Out-of-scope nodes the generator says cause failures it cannot fix in scope.
     blocked_by: list[dict] = Field(default_factory=list)
 
@@ -126,6 +133,17 @@ class Generator:
         runs = [Run.model_validate_json(p.read_text(encoding="utf-8")) for p in project.runs_dir.glob("*.json")]
         return sorted(runs, key=lambda r: r.created_at, reverse=True)
 
+    def is_working(self, run: Run) -> bool:
+        """True while this server is still running the run's agent (a "running" run left by a stopped server is not)."""
+        t = self._threads.get(run.id)
+        return run.status == "running" and t is not None and t.is_alive()
+
+    def discard_active(self, project: Project) -> None:
+        """Drop any unfinished run's staging worktree and branch (before a project is removed)."""
+        for run in self.list_runs(project):
+            if run.status in ("running", "review"):
+                _cleanup(project, run)
+
     def active_run(self, project: Project) -> Run | None:
         for run in self.list_runs(project):
             if run.status in ("running", "review"):
@@ -142,14 +160,15 @@ class Generator:
                     f"run {active.id} for {active.node_id} is still {active.status}; accept or reject it first"
                 )
             graph = project.load()
-            commit_hand_edits(project.app_dir)
+            prepare_app(project)
             scope_nodes = graph.subtree(node_id)
             run = Run(
                 id=time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6],
                 node_id=node_id,
                 scope=[n.id for n in scope_nodes],
                 spec_hashes={n.id: n.spec_hash() for n in scope_nodes},
-                hand_edited=hand_edited(graph, project.app_dir),
+                hand_edited=node_changes(project, graph),
+                base=git(project.app_dir, "rev-parse", project.branch).strip(),
             )
             self._save(project, run)
 
@@ -160,7 +179,7 @@ class Generator:
         worktree = project.staging_dir / run.id
         try:
             project.staging_dir.mkdir(parents=True, exist_ok=True)
-            git(project.app_dir, "worktree", "add", "-q", "-b", run.branch, str(worktree), "main")
+            git(project.app_dir, "worktree", "add", "-q", "-b", run.branch, str(worktree), run.base)
             self._progress(project, run, f"Staging worktree ready on branch {run.branch}")
             self._generate_and_check(project, run, graph, build_prompt(graph, run))
         except Exception as exc:  # noqa: BLE001 - any failure ends the run visibly
@@ -202,8 +221,8 @@ class Generator:
     def _restage(self, project: Project, run: Run, graph: Graph) -> None:
         worktree = project.staging_dir / run.id
         git(worktree, "add", "-A")
-        run.files = [f for f in git(worktree, "diff", "--cached", "--name-only", "main").splitlines() if f]
-        run.diff = git(worktree, "diff", "--cached", "--stat", "--patch", "--no-color", "main")
+        run.files = [f for f in git(worktree, "diff", "--cached", "--name-only", run.base).splitlines() if f]
+        run.diff = git(worktree, "diff", "--cached", "--stat", "--patch", "--no-color", run.base)
         owners = graph.owner_of()
         # Test files are shared per feature and every run is asked to add tests, so they are not flagged.
         run.out_of_scope = sorted(
@@ -297,17 +316,17 @@ class Generator:
             worktree = project.staging_dir / run.id
             if run.files:
                 # Edits made in the app while this run waited for review land first, as a hand edit.
-                commit_hand_edits(project.app_dir)
-                git(worktree, "commit", "-q", "-m", f"graphcodegen: generate {run.node_id}\n\nrun {run.id}")
+                prepare_app(project)
+                git(worktree, *AS_GRAPHCODEGEN, "commit", "-q", "-m", f"graphcodegen: generate {run.node_id}\n\nrun {run.id}")
                 try:
                     git(project.app_dir, "merge", "-q", "--ff-only", run.branch)
                 except GitError:
                     try:
-                        git(project.app_dir, "merge", "-q", "--no-edit", run.branch)
+                        git(project.app_dir, *AS_GRAPHCODEGEN, "merge", "-q", "--no-edit", run.branch)
                     except GitError as exc:
                         git(project.app_dir, "merge", "--abort", check=False)
                         git(worktree, "reset", "-q", "--soft", "HEAD~1")
-                        conflicts = git(project.app_dir, "diff", "--name-only", "main", run.branch).split()
+                        conflicts = git(project.app_dir, "diff", "--name-only", "HEAD", run.branch).split()
                         raise ValueError(
                             "the generated code conflicts with hand edits made in the app since this run started "
                             f"({', '.join(conflicts[:5]) or exc}); reject it and generate again"
@@ -335,6 +354,9 @@ class Generator:
                     node.generated_from = spec_hash
                     node.failed = False
             project.save(graph)
+            if has_manifest(project):
+                # The accepted files now match their nodes' text (deleted ones drop out of the manifest).
+                record_files(project, set(run.files) | {f for item in run.result_nodes for f in item.get("files", []) if isinstance(f, str)})
 
             run.status = "accepted"
             _cleanup(project, run)
