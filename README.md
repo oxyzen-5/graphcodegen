@@ -156,6 +156,18 @@ not make as a hand edit: the node that owns the file shows **✎ code edited by 
   then **Use this text**. The edits are then part of the node, and regenerating keeps them.
 - If you edit a file while a run waits for review and the two conflict, Accept refuses; reject and generate again.
 
+## Claude Code skill
+
+`skills/graphcodegen/` is a Claude Code skill that lets Claude drive GraphCodeGen for you: start the server, create or
+import a project, read and edit cards, generate, review the tests and diff, fix, and accept or reject (it asks before
+accepting). It talks to the server's HTTP API through `scripts/gcg.py` (Python standard library only). Install it once:
+
+```sh
+ln -s "$PWD/skills/graphcodegen" ~/.claude/skills/graphcodegen    # or copy the folder there
+```
+
+Then type `/graphcodegen` in Claude Code, or just ask it to change one of your GraphCodeGen apps.
+
 ## Develop
 
 ```sh
