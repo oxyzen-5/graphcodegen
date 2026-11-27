@@ -5,7 +5,7 @@
 const state = {
   slug: null,
   nodeId: null,
-  view: "cards", // or "canvas"
+  view: "canvas", // or "cards"; the canvas is the default
   canvas: null, // canvas pan/zoom/collapse state, see canvas.js
   proposal: null, // spec proposed from hand edits: {node_id, files, spec, changed, explanation}
   runHidden: loadPref("graphcodegen.runHidden"), // id of the run whose panel the user hid
@@ -116,7 +116,7 @@ const statusHelp = {
 function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   if (parts[0] === "p" && parts[1]) {
-    openProject(parts[1], parts[2] || null, parts[3] === "canvas" ? "canvas" : "cards");
+    openProject(parts[1], parts[2] || null, parts[3] === "cards" ? "cards" : "canvas");
   } else {
     renderHome();
   }
@@ -124,7 +124,7 @@ function route() {
 window.addEventListener("hashchange", route);
 
 function hashFor(slug, nodeId, view = state.view) {
-  return `#/p/${encodeURIComponent(slug)}/${encodeURIComponent(nodeId)}${view === "canvas" ? "/canvas" : ""}`;
+  return `#/p/${encodeURIComponent(slug)}/${encodeURIComponent(nodeId)}${view === "cards" ? "/cards" : ""}`;
 }
 
 function go(slug, nodeId, view = state.view) {
@@ -164,7 +164,7 @@ async function renderHome() {
     try {
       const res = await api("POST", "/api/projects", { name: name.value, description: desc.value });
       await waitJob(res.job, `Planning ${name.value.trim()}…`);
-      go(res.slug, "app");
+      go(res.slug, "app", "canvas");
     } catch (err) {
       toast(`Planning failed: ${err.message}`);
       create.disabled = false;
@@ -185,7 +185,7 @@ async function renderHome() {
       if (res.restored) toast("Reopened the saved graph for that folder (no re-scan). Changed files show as changed.");
       else await waitJob(res.job, `Reading ${impName.value.trim()}…`,
         "Claude Code reads the code (it never changes it) and maps it into nodes. Large codebases take a few minutes.");
-      go(res.slug, "app", "cards");
+      go(res.slug, "app", "canvas");
     } catch (err) {
       toast(`Import failed: ${err.message}`);
       imp.disabled = false;

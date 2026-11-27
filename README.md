@@ -29,7 +29,7 @@ Design an app as a drill-down graph of plain-language nodes, then generate code 
 2. Each node is a text field saying what that part does. Open a node to see its subnodes; plan deeper levels on demand.
 3. Edit any node's text, and which other nodes it **uses** (the chips under it). Changed text turns a node **stale**.
 4. Click **Generate** on a node to build it and all its subnodes (on the root: the whole app).
-   Switch to **Canvas** (top right) to see the whole graph: subnodes left to right, "uses" links as dashed
+   A project opens on the **Canvas** (switch to **Cards** top right for the list view): the whole graph, subnodes left to right, "uses" links as dashed
    arrows, collapse/expand, pan and zoom, live checks (empty specs, link cycles, failed nodes) and Mermaid export.
    **Maximize** (key M) gives the graph the whole browser window; **Full screen** (key F, Esc to leave) fills the
    screen. Both show the selected node in a card; **Edit** turns the card into the full node editor in place, so you
