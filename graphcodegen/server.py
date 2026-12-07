@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
@@ -397,6 +397,37 @@ def create_app(
             return jobs.get(job_id)
         except KeyError:
             raise HTTPException(404, "no such job") from None
+
+    @app.get("/api/fs/dirs")
+    def list_dirs(request: Request, path: str = "~", hidden: bool = False) -> dict:
+        """Subfolders of a folder, for the import form's folder browser. Folder names only (no file contents),
+        and only for requests from this computer, since it shows the local disk."""
+        if not request.client or request.client.host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+            raise HTTPException(403, "the folder browser only works from this computer")
+        folder = Path(path or "~").expanduser()
+        try:
+            folder = folder.resolve(strict=True)
+        except OSError:
+            raise HTTPException(404, f"no folder {path}") from None
+        if not folder.is_dir():
+            raise HTTPException(400, f"{path} is not a folder")
+        dirs = []
+        try:
+            entries = sorted(folder.iterdir(), key=lambda p: p.name.lower())
+        except PermissionError:
+            raise HTTPException(403, f"no permission to read {folder}") from None
+        for p in entries:
+            if not hidden and p.name.startswith("."):
+                continue
+            try:
+                if not p.is_dir():
+                    continue
+                dirs.append({"name": p.name, "git": (p / ".git").exists(),
+                             "graph": (p / "graphcodegen_summary").is_dir()})
+            except OSError:
+                continue
+        return {"path": str(folder), "parent": str(folder.parent) if folder.parent != folder else None,
+                "home": str(Path.home()), "git": (folder / ".git").exists(), "dirs": dirs}
 
     @app.get("/")
     def index() -> FileResponse:

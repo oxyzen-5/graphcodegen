@@ -65,3 +65,26 @@ def test_expand_and_404s(tmp_path: Path):
     assert c.get("/").status_code == 200
     assert c.get("/static/app.js").status_code == 200
     assert c.get("/static/canvas.js").headers["cache-control"] == "no-cache"
+
+
+def test_folder_browser_lists_subfolders_only(tmp_path: Path):
+    c = client(tmp_path)
+    root = tmp_path / "code"
+    (root / "billing" / ".git").mkdir(parents=True)
+    (root / "notes" / "graphcodegen_summary").mkdir(parents=True)
+    (root / ".hidden").mkdir()
+    (root / "readme.txt").write_text("x")
+    res = c.get("/api/fs/dirs", params={"path": str(root)}).json()
+    assert res["path"] == str(root.resolve()) and res["parent"] == str(root.resolve().parent)
+    assert res["dirs"] == [{"name": "billing", "git": True, "graph": False},
+                           {"name": "notes", "git": False, "graph": True}]
+    shown = c.get("/api/fs/dirs", params={"path": str(root), "hidden": "true"}).json()
+    assert [d["name"] for d in shown["dirs"]] == [".hidden", "billing", "notes"]
+    assert c.get("/api/fs/dirs", params={"path": str(root / "nope")}).status_code == 404
+    assert c.get("/api/fs/dirs", params={"path": str(root / "readme.txt")}).status_code == 400
+
+
+def test_folder_browser_refuses_remote_clients(tmp_path: Path):
+    app = create_app(Workspace(tmp_path / "home"), FakeLLM(), background=False)
+    remote = TestClient(app, client=("192.168.1.20", 5000))
+    assert remote.get("/api/fs/dirs").status_code == 403

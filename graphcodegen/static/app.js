@@ -262,11 +262,81 @@ function importForm() {
   setTimeout(() => impPath.focus(), 0);
 
   return el("div", { class: "newapp" },
-    el("label", {}, "Folder", impPath),
+    el("label", {}, "Folder", el("div", { class: "pathrow" }, impPath,
+      el("button", { type: "button", title: "Pick the folder on this computer", onclick: () => browseFolder(impPath.value, (picked) => {
+        impPath.value = picked;
+        impPath.dispatchEvent(new Event("input"));
+        impPath.focus();
+      }) }, "📂 Browse…"))),
     el("label", {}, "Name", impName),
     el("label", { class: "check copy-opt" }, impCopy, "Work on a copy instead"),
     where,
     el("div", { class: "row" }, imp, el("span", { class: "meta" }, "Ctrl+Enter")));
+}
+
+// A folder picker backed by the server (a browser's own picker cannot reveal a folder's full path).
+function browseFolder(start, onPick) {
+  let current = null;
+  let showHidden = false;
+  const pathInput = el("input", { class: "fb-path", spellcheck: "false", "aria-label": "Folder path" });
+  const list = el("div", { class: "fb-list", role: "listbox", "aria-label": "Subfolders" });
+  const status = el("div", { class: "meta fb-status" });
+  const up = el("button", { type: "button", title: "Parent folder (Backspace)" }, "⬆ Up");
+  const home = el("button", { type: "button", title: "Home folder" }, "🏠 Home");
+  const hidden = el("input", { type: "checkbox" });
+  const use = el("button", { class: "primary", type: "button" }, "Use this folder");
+  const cancel = el("button", { type: "button" }, "Cancel");
+  const dialog = el("div", { class: "fb-dialog", role: "dialog", "aria-modal": "true", "aria-label": "Choose a folder" },
+    el("div", { class: "row" }, el("strong", {}, "Choose the code folder"), el("span", { class: "spacer" }),
+      el("label", { class: "check meta" }, hidden, "Show hidden")),
+    el("div", { class: "row fb-nav" }, up, home, pathInput),
+    list, status,
+    el("div", { class: "row" }, el("span", { class: "meta" }, "Click to open a folder, Enter on the path to jump."),
+      el("span", { class: "spacer" }), cancel, use));
+  const backdrop = el("div", { class: "fb-backdrop" }, dialog);
+
+  const close = () => { backdrop.remove(); document.removeEventListener("keydown", onKey, true); };
+  const pick = () => { if (current) { close(); onPick(current.path); } };
+
+  async function load(path) {
+    status.textContent = "Loading…";
+    try {
+      const res = await api("GET", `/api/fs/dirs?path=${encodeURIComponent(path)}&hidden=${showHidden}`);
+      current = res;
+      pathInput.value = res.path;
+      pathInput.scrollLeft = pathInput.scrollWidth; // show the end of a long path: the folder you are in
+      up.disabled = !res.parent;
+      list.replaceChildren(...(res.dirs.length ? res.dirs.map((d) =>
+        el("button", { type: "button", class: "fb-item", role: "option", title: `${res.path}/${d.name}`,
+          onclick: () => load(`${res.path.replace(/\/$/, "")}/${d.name}`) },
+          el("span", {}, "📁 ", d.name),
+          d.git ? el("span", { class: "chip" }, "git") : null,
+          d.graph ? el("span", { class: "chip imported" }, "has graph") : null))
+        : [el("div", { class: "muted fb-empty" }, "No subfolders here.")]));
+      list.scrollTop = 0;
+      status.textContent = res.git ? "This folder is a git repository." : "";
+      use.textContent = `Use “${res.path.split("/").pop() || "/"}”`;
+    } catch (err) {
+      status.textContent = err.message;
+    }
+  }
+
+  function onKey(e) {
+    if (e.key === "Escape") { e.preventDefault(); close(); }
+    else if (e.key === "Backspace" && document.activeElement !== pathInput && current && current.parent) { e.preventDefault(); load(current.parent); }
+  }
+
+  up.addEventListener("click", () => current && current.parent && load(current.parent));
+  home.addEventListener("click", () => load("~"));
+  hidden.addEventListener("change", () => { showHidden = hidden.checked; if (current) load(current.path); });
+  pathInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); load(pathInput.value.trim() || "~"); } });
+  cancel.addEventListener("click", close);
+  use.addEventListener("click", pick);
+  backdrop.addEventListener("mousedown", (e) => { if (e.target === backdrop) close(); });
+  document.addEventListener("keydown", onKey, true);
+  document.body.append(backdrop);
+  load((start || "").trim() || "~").then(() => { if (current === null) load("~"); });
+  use.focus();
 }
 
 function startPanel() {

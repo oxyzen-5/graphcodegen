@@ -348,3 +348,19 @@ body.cv-fs .toast { z-index: 40; }
 .empty-apps p { margin: 4px 0; }
 .newapp label.copy-opt { border: 1px solid var(--failed); border-radius: 8px; padding: 8px 10px; color: var(--failed); background: var(--del-bg); font-weight: 600; cursor: pointer; }
 .newapp label.copy-opt input { accent-color: var(--failed); }
+.pathrow { display: flex; gap: 6px; }
+.pathrow input { flex: 1; }
+.pathrow button { flex: none; white-space: nowrap; }
+.fb-backdrop { position: fixed; inset: 0; background: rgb(0 0 0 / .45); display: grid; place-items: center; z-index: 50; }
+.fb-dialog { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; width: min(620px, 92vw); display: grid; gap: 10px; box-shadow: 0 12px 40px rgb(0 0 0 / .3); }
+.fb-dialog label.check { display: flex; gap: 6px; align-items: center; }
+.fb-dialog label.check input { width: auto; }
+.fb-nav { flex-wrap: nowrap; }
+.fb-nav button { flex: none; }
+.fb-path { flex: 1; font-family: ui-monospace, monospace; font-size: 13px; }
+.fb-list { height: min(360px, 50vh); overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px; display: grid; align-content: start; gap: 2px; }
+.fb-item { display: flex; gap: 8px; align-items: center; text-align: left; border: 0; border-radius: 6px; padding: 6px 8px; background: transparent; }
+.fb-item:hover:not(:disabled), .fb-item:focus-visible { background: var(--bg); color: var(--accent); }
+.fb-item span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-empty { padding: 10px; }
+.fb-status { min-height: 18px; }
