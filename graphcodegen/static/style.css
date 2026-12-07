@@ -238,7 +238,7 @@ label.check input { width: auto; }
 /* canvas: maximize and full screen */
 .cv-wrap { position: relative; }
 body.cv-maximized .main { max-width: none; padding: 10px 14px; }
-.cv-stage.max svg.cv { height: calc(100vh - 49px - 76px); }
+.cv-stage.max svg.cv { height: calc(100vh - 49px - 76px - var(--banner-h, 0px)); }
 body.cv-fs .cv-stage { position: fixed; inset: 0; z-index: 20; background: var(--bg); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 body.cv-fs .cv-toolbar { margin: 0; }
 body.cv-fs .cv-wrap { flex: 1; min-height: 0; }
@@ -365,3 +365,11 @@ body.cv-fs .toast { z-index: 40; }
 .fb-item span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fb-empty { padding: 10px; }
 .fb-status { min-height: 18px; }
+
+/* Maximize / full screen icons in the canvas's bottom-right corner. */
+.cv-corner { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 6px; z-index: 2; transition: bottom .15s; }
+.cv-icon { width: 34px; height: 34px; padding: 0; display: grid; place-items: center; color: var(--quiet); background: var(--panel); box-shadow: 0 2px 8px rgb(0 0 0 / .15); }
+.cv-icon:hover:not(:disabled) { color: var(--accent); }
+.cv-icon[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+/* Stay clear of the review button pinned to the window's bottom-right when the canvas reaches that corner. */
+body:has(#runpill:not([hidden])):is(.cv-maximized, .cv-fs) .cv-corner { bottom: 64px; }

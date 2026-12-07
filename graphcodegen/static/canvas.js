@@ -226,9 +226,14 @@ function renderCanvas() {
   while (stage.previousSibling) stage.previousSibling.remove();
   const banner = changesBanner();
   if (banner) main.insertBefore(banner, stage);
+  // Maximized, the board fills the window below the top bar: leave room for the banner when there is one.
+  if (banner) {
+    const m = getComputedStyle(banner);
+    stage.style.setProperty("--banner-h", `${banner.offsetHeight + parseFloat(m.marginTop) + parseFloat(m.marginBottom)}px`);
+  } else stage.style.removeProperty("--banner-h");
   stage.classList.toggle("max", !!cs.max);
   document.body.classList.toggle("cv-maximized", !!cs.max);
-  stage.replaceChildren(toolbar, el("div", { class: "cv-wrap" }, board, infoCard(node)));
+  stage.replaceChildren(toolbar, el("div", { class: "cv-wrap" }, board, infoCard(node), cornerControls(cs)));
   main.append(legend, el("div", { class: "cv-below" }, inspector, checksPanel));
   cs.refit = fit;
   // The top bar is hidden in full screen, so the search box moves into the toolbar there.
@@ -350,6 +355,30 @@ function fitView(board, pos, cs, apply) {
 }
 
 // ---------- maximize / full screen ----------
+
+// Icons (fixed markup, no user text) for the buttons in the canvas's bottom-right corner.
+const CV_ICONS = {
+  maximize: '<rect x="3.5" y="3.5" width="13" height="13" rx="1.5"/><path d="M3.5 7h13"/>',
+  restore: '<rect x="3.5" y="6.5" width="10" height="10" rx="1.5"/><path d="M6.5 6.5V4.5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-2"/>',
+  fullscreen: '<path d="M3.5 7.5v-4h4M12.5 3.5h4v4M16.5 12.5v4h-4M7.5 16.5h-4v-4"/>',
+  exitFullscreen: '<path d="M7.5 3.5v4h-4M16.5 7.5h-4v-4M12.5 16.5v-4h4M3.5 12.5h4v4"/>',
+};
+
+function iconButton(icon, label, onclick, pressed) {
+  const b = el("button", { type: "button", class: "cv-icon", title: label, "aria-label": label, onclick,
+    "aria-pressed": pressed === undefined ? null : String(pressed) });
+  b.innerHTML = `<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${CV_ICONS[icon]}</svg>`;
+  return b;
+}
+
+// Maximize and full screen, floating in the bottom-right corner of the canvas.
+function cornerControls(cs) {
+  const fs = isFullscreen();
+  return el("div", { class: "cv-corner", role: "group", "aria-label": "Canvas size" },
+    fs ? null : iconButton(cs.max ? "restore" : "maximize", cs.max ? "Restore (M)" : "Maximize: use the whole browser window (M)",
+      toggleMaximize, !!cs.max),
+    iconButton(fs ? "exitFullscreen" : "fullscreen", fs ? "Exit full screen (F or Esc)" : "Full screen (F)", toggleFullscreen));
+}
 
 const isFullscreen = () => !!document.fullscreenElement;
 
