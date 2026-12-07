@@ -346,3 +346,5 @@ body.cv-fs .toast { z-index: 40; }
 .hint.busy { color: var(--accent); }
 .empty-apps { border: 1px dashed var(--line); border-radius: var(--radius); padding: 18px; text-align: center; }
 .empty-apps p { margin: 4px 0; }
+.newapp label.copy-opt { border: 1px solid var(--failed); border-radius: 8px; padding: 8px 10px; color: var(--failed); background: var(--del-bg); font-weight: 600; cursor: pointer; }
+.newapp label.copy-opt input { accent-color: var(--failed); }

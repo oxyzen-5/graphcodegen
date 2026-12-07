@@ -264,7 +264,7 @@ function importForm() {
   return el("div", { class: "newapp" },
     el("label", {}, "Folder", impPath),
     el("label", {}, "Name", impName),
-    el("label", { class: "check" }, impCopy, "Work on a copy instead"),
+    el("label", { class: "check copy-opt" }, impCopy, "Work on a copy instead"),
     where,
     el("div", { class: "row" }, imp, el("span", { class: "meta" }, "Ctrl+Enter")));
 }
