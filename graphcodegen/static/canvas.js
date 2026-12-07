@@ -195,11 +195,7 @@ function renderCanvas() {
     el("button", { onclick: copyMermaid, title: "Copy the graph as a Mermaid flowchart" }, "Copy Mermaid"),
     el("a", { class: "button", href: `/api/projects/${encodeURIComponent(state.slug)}/export/mermaid`, download: `${state.slug}.mmd` }, "Download .mmd"),
     el("button", { onclick: openExport, title: "Save the code and the graph to a folder or a .zip" }, "Export…"),
-    el("button", { onclick: toggleMaximize, title: "Use the whole browser window for the graph (M)", "aria-pressed": String(!!cs.max) },
-      cs.max ? "Restore" : "Maximize"),
-    el("button", { onclick: toggleFullscreen, title: "Fill the screen with the graph (F, Esc to leave)" },
-      isFullscreen() ? "Exit full screen" : "Full screen"),
-    el("span", { class: "muted cv-hint" }, "Drag to pan · wheel to zoom · double-click opens cards"));
+    el("span", { class: "muted cv-hint" }, "Drag to pan · wheel to zoom · double-click opens cards · M maximize · F full screen"));
 
   const legend = el("div", { class: "row cv-legend meta" },
     ...["draft", "generated", "stale", "failed"].map((s) => el("span", { class: `pill ${s}` }, s)),
