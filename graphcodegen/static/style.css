@@ -373,3 +373,4 @@ body.cv-fs .toast { z-index: 40; }
 .cv-icon[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 /* Stay clear of the review button pinned to the window's bottom-right when the canvas reaches that corner. */
 body:has(#runpill:not([hidden])):is(.cv-maximized, .cv-fs) .cv-corner { bottom: 64px; }
+.cards-foot { margin-top: 16px; }

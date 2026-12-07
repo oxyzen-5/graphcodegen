@@ -553,6 +553,9 @@ function renderCards() {
     main.append(el("p", { class: "muted" },
       node.planned ? "No subnodes. Add one, or generate this node as a single unit." : "Subnodes not planned yet."));
   }
+  // Mirrors the canvas's "Open in cards ›" button.
+  main.append(el("div", { class: "row cards-foot" },
+    el("button", { onclick: () => go(state.slug, node.id, "canvas") }, "Open in canvas ›")));
 }
 
 function focusPanel(node) {
