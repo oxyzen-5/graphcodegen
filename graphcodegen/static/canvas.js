@@ -195,7 +195,7 @@ function renderCanvas() {
     el("button", { onclick: copyMermaid, title: "Copy the graph as a Mermaid flowchart" }, "Copy Mermaid"),
     el("a", { class: "button", href: `/api/projects/${encodeURIComponent(state.slug)}/export/mermaid`, download: `${state.slug}.mmd` }, "Download .mmd"),
     el("button", { onclick: openExport, title: "Save the code and the graph to a folder or a .zip" }, "Export…"),
-    el("span", { class: "muted cv-hint" }, "Drag to pan · wheel to zoom · double-click opens cards · M maximize · F full screen"));
+    el("span", { class: "muted cv-hint" }, "Drag to pan · wheel to zoom · double-click opens cards"));
 
   const legend = el("div", { class: "row cv-legend meta" },
     ...["draft", "generated", "stale", "failed"].map((s) => el("span", { class: `pill ${s}` }, s)),
@@ -371,9 +371,9 @@ function iconButton(icon, label, onclick, pressed) {
 function cornerControls(cs) {
   const fs = isFullscreen();
   return el("div", { class: "cv-corner", role: "group", "aria-label": "Canvas size" },
-    fs ? null : iconButton(cs.max ? "restore" : "maximize", cs.max ? "Restore (M)" : "Maximize: use the whole browser window (M)",
+    fs ? null : iconButton(cs.max ? "restore" : "maximize", cs.max ? "Restore (shortcut: M)" : "Maximize: use the whole browser window (shortcut: M)",
       toggleMaximize, !!cs.max),
-    iconButton(fs ? "exitFullscreen" : "fullscreen", fs ? "Exit full screen (F or Esc)" : "Full screen (F)", toggleFullscreen));
+    iconButton(fs ? "exitFullscreen" : "fullscreen", fs ? "Exit full screen (shortcut: F or Esc)" : "Full screen (shortcut: F)", toggleFullscreen));
 }
 
 const isFullscreen = () => !!document.fullscreenElement;
