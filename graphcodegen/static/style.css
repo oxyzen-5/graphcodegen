@@ -382,3 +382,15 @@ body:has(#runpill:not([hidden])):is(.cv-maximized, .cv-fs) .cv-corner { bottom: 
 /* Maximized or full screen, the selected node's card sits bottom-left: put the hint beside it. */
 .cv-stage.max .cv-usage, body.cv-fs .cv-usage { left: calc(min(280px, 40%) + 20px); }
 .cv-stage.max .cv-info.editing ~ .cv-usage, body.cv-fs .cv-info.editing ~ .cv-usage { left: calc(min(440px, 55%) + 20px); }
+
+/* Request a change */
+.change-request { border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px; }
+.change-request[open] { border-style: solid; border-color: var(--accent); }
+.change-request summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+.change-request > * + * { margin-top: 8px; }
+.change-request p.meta { margin-bottom: 0; }
+.change-request textarea { min-height: 56px; }
+.run-request { border-left: 3px solid var(--accent); padding: 4px 10px; margin: 8px 0; white-space: pre-wrap; }
+.spec-updates { display: grid; gap: 6px; margin: 10px 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.spec-updates label { display: grid; gap: 4px; }
+.old-spec { white-space: pre-wrap; padding: 6px 0; }

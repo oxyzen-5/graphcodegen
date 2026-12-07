@@ -232,7 +232,14 @@ def default_fake_agent(prompt: str, cwd: Path, emit: ProgressFn) -> dict:
         path.write_text(f"# graphcodegen-node: {nid}\n\n\ndef run() -> str:\n    return {nid!r}\n", encoding="utf-8")
         emit(f"Write {rel}")
         nodes.append({"id": nid, "files": [rel], "contract": f"run() -> str  # {nid}"})
-    return {"nodes": nodes, "summary": f"Fake generation of {len(ids)} node(s)."}
+    # With a change request, append it to the head node's spec (the real generator rewrites the spec).
+    updates = []
+    if "CHANGE REQUEST" in prompt and ids:
+        request = prompt.split("<<<\n", 1)[1].split("\n>>>", 1)[0].strip()
+        spec = next((line.split("spec:", 1)[1].strip() for line in prompt.splitlines()
+                     if line.strip().startswith("spec:")), "")
+        updates = [{"id": ids[0], "spec": f"{spec} {request}".strip()}]
+    return {"nodes": nodes, "summary": f"Fake generation of {len(ids)} node(s).", "spec_updates": updates, "blocked_by": []}
 
 
 def fake_import_scan(cwd: Path, emit: ProgressFn) -> dict:

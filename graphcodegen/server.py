@@ -104,6 +104,16 @@ class SpecUpdate(BaseModel):
     spec: str = Field(min_length=1, max_length=8000)
 
 
+class GenerateRequest(BaseModel):
+    # Optional one-off change for this run ("Request a change"); empty = generate from the specs as they are.
+    request: str = Field("", max_length=4000)
+
+
+class AcceptRequest(BaseModel):
+    # node id -> spec text, as edited in review, replacing the run's proposed spec updates.
+    specs: dict[str, str] = Field(default_factory=dict)
+
+
 class NewNode(BaseModel):
     parent: str
     title: str = Field(min_length=1, max_length=120)
@@ -349,12 +359,12 @@ def create_app(
             return {"id": node_id, "status": graph.get(node_id).status()}
 
     @app.post("/api/projects/{slug}/nodes/{node_id}/generate", status_code=202)
-    def generate(slug: str, node_id: str) -> dict:
+    def generate(slug: str, node_id: str, body: GenerateRequest | None = None) -> dict:
         project = project_or_404(slug)
         with project.lock:
             node_or_404(project.load(), node_id)
         try:
-            run = generator.start(project, node_id, background=background)
+            run = generator.start(project, node_id, request=body.request if body else "", background=background)
         except (ActiveRunError, ValueError) as exc:  # ValueError: an in-place folder with uncommitted changes
             raise HTTPException(409, str(exc)) from None
         return generator.get_run(project, run.id).model_dump()
@@ -373,10 +383,10 @@ def create_app(
             raise HTTPException(404, f"no run {run_id!r}") from None
 
     @app.post("/api/projects/{slug}/runs/{run_id}/{action}")
-    def decide(slug: str, run_id: str, action: str) -> dict:
+    def decide(slug: str, run_id: str, action: str, body: AcceptRequest | None = None) -> dict:
         project = project_or_404(slug)
         actions = {
-            "accept": lambda: generator.accept(project, run_id),
+            "accept": lambda: generator.accept(project, run_id, body.specs if body else None),
             "reject": lambda: generator.reject(project, run_id),
             "retest": lambda: generator.retest(project, run_id, background=background),
             "fix": lambda: generator.fix(project, run_id, background=background),

@@ -13,10 +13,14 @@ Usage: gcg.py <command> [args]   (set GCG_URL to use another server)
   add <slug> <parent_id> <title> [spec]
   rm <slug> <node_id>                 delete a node and its subtree
   expand <slug> <node_id>             plan subnodes of a node (waits)
-  generate <slug> <node_id>           generate node + subtree; waits until review/failed
+  generate <slug> <node_id> [--request TEXT | --request-file F]
+                                      generate node + subtree; waits until review/failed. With a request:
+                                      make that one change, and propose card text describing it
+  spec-updates <slug> <run_id>        the card text a change-request run proposes (saved on accept)
   run <slug> <run_id> [--diff]        show a run (tests, summary, files; --diff prints the diff)
   runs <slug>                         list runs
   accept|reject|fix|retest <slug> <run_id>   decide on a run awaiting review (fix/retest wait)
+  accept <slug> <run_id> --spec <node_id> <file>   accept, saving that file as the node's text instead
   search <slug> <question>            which nodes is this about?
   rescan <slug>                       re-read nodes whose code changed by hand (waits)
   mermaid <slug>                      print the graph as Mermaid
@@ -84,11 +88,15 @@ def print_run(run: dict, diff: bool = False) -> None:
     print(f"run {run['id']}  node={run['node_id']}  status={run['status']}  fix_attempts={run.get('fix_attempts', 0)}")
     if run.get("error"):
         print("error:", run["error"])
+    if run.get("request"):
+        print("request:", run["request"])
     if run.get("summary"):
         print("summary:", run["summary"])
     if run.get("files"):
         print("files:", ", ".join(run["files"]))
-    for key in ("out_of_scope", "check_errors", "hand_touched", "blocked_by"):
+    for u in run.get("spec_updates") or []:
+        print(f"proposed text for {u['id']}: {u['spec']}")
+    for key in ("out_of_scope", "check_errors", "hand_touched", "blocked_by", "spec_skipped"):
         if run.get(key):
             print(f"{key}:", json.dumps(run[key]))
     t = run.get("tests")
@@ -205,8 +213,13 @@ def main(argv: list[str]) -> None:
         wait_job(call("POST", f"/api/projects/{a[0]}/nodes/{a[1]}/expand")["job"])
         outline(call("GET", f"/api/projects/{a[0]}"))
     elif cmd == "generate":
-        run = call("POST", f"/api/projects/{a[0]}/nodes/{a[1]}/generate")
+        request = flag(a, "--request")
+        if (f := flag(a, "--request-file")) is not None:
+            request = open(f).read()
+        run = call("POST", f"/api/projects/{a[0]}/nodes/{a[1]}/generate", {"request": request} if request else None)
         print_run(wait_run(a[0], run))
+    elif cmd == "spec-updates":
+        print(json.dumps(call("GET", f"/api/projects/{a[0]}/runs/{a[1]}").get("spec_updates", []), indent=2))
     elif cmd == "run":
         print_run(call("GET", f"/api/projects/{a[0]}/runs/{a[1]}"), diff="--diff" in a)
     elif cmd == "runs":
@@ -214,7 +227,12 @@ def main(argv: list[str]) -> None:
             t = r.get("tests") or {}
             print(f"{r['id']}\t{r['node_id']}\t{r['status']}\ttests={t.get('status', '-')}")
     elif cmd in ("accept", "reject", "fix", "retest"):
-        run = call("POST", f"/api/projects/{a[0]}/runs/{a[1]}/{cmd}")
+        specs = {}
+        while "--spec" in a:
+            i = a.index("--spec")
+            specs[a[i + 1]] = open(a[i + 2]).read()
+            del a[i : i + 3]
+        run = call("POST", f"/api/projects/{a[0]}/runs/{a[1]}/{cmd}", {"specs": specs} if specs else None)
         print_run(wait_run(a[0], run) if cmd in ("fix", "retest") else run)
     elif cmd == "search":
         print(json.dumps(call("POST", f"/api/projects/{a[0]}/search", {"q": " ".join(a[1:])}, timeout=300), indent=2))

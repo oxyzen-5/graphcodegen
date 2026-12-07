@@ -88,3 +88,43 @@ def test_folder_browser_refuses_remote_clients(tmp_path: Path):
     app = create_app(Workspace(tmp_path / "home"), FakeLLM(), background=False)
     remote = TestClient(app, client=("192.168.1.20", 5000))
     assert remote.get("/api/fs/dirs").status_code == 403
+
+
+def _generated_shop(c: TestClient) -> tuple[str, dict]:
+    slug = c.post("/api/projects", json={"name": "Shop", "description": "sells things"}).json()["slug"]
+    run = c.post(f"/api/projects/{slug}/nodes/app.storage/generate").json()
+    c.post(f"/api/projects/{slug}/runs/{run['id']}/accept")
+    return slug, {n["id"]: n for n in c.get(f"/api/projects/{slug}").json()["nodes"]}
+
+
+def test_change_request_rewrites_the_spec_on_accept(tmp_path: Path):
+    c = client(tmp_path)
+    slug, by_id = _generated_shop(c)
+    old = by_id["app.storage"]["spec"]
+    run = c.post(f"/api/projects/{slug}/nodes/app.storage/generate", json={"request": "Keep a backup copy."}).json()
+    assert run["request"] == "Keep a backup copy."
+    assert run["spec_updates"] == [{"id": "app.storage", "title": by_id["app.storage"]["title"], "old": old,
+                                    "spec": f"{' '.join(old.split())} Keep a backup copy."}]
+    done = c.post(f"/api/projects/{slug}/runs/{run['id']}/accept",
+                  json={"specs": {"app.storage": "Stores records, and keeps a backup copy."}}).json()
+    assert done["status"] == "accepted" and done["spec_skipped"] == []
+    node = {n["id"]: n for n in c.get(f"/api/projects/{slug}").json()["nodes"]}["app.storage"]
+    assert node["spec"] == "Stores records, and keeps a backup copy." and node["status"] == "generated"
+
+
+def test_change_request_keeps_text_edited_during_review(tmp_path: Path):
+    c = client(tmp_path)
+    slug, _ = _generated_shop(c)
+    run = c.post(f"/api/projects/{slug}/nodes/app.storage/generate", json={"request": "Keep a backup copy."}).json()
+    c.patch(f"/api/projects/{slug}/nodes/app.storage", json={"spec": "Edited while the run waited."})
+    done = c.post(f"/api/projects/{slug}/runs/{run['id']}/accept").json()
+    assert done["spec_skipped"] == ["app.storage"]
+    node = {n["id"]: n for n in c.get(f"/api/projects/{slug}").json()["nodes"]}["app.storage"]
+    assert node["spec"] == "Edited while the run waited." and node["status"] == "stale"
+
+
+def test_generate_without_request_proposes_no_spec(tmp_path: Path):
+    c = client(tmp_path)
+    slug, _ = _generated_shop(c)
+    run = c.post(f"/api/projects/{slug}/nodes/app.storage/generate", json={}).json()
+    assert run["request"] == "" and run["spec_updates"] == []

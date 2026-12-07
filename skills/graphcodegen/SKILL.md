@@ -45,6 +45,12 @@ that need more detail, refine specs, then `generate <slug> app` (root = whole ap
 checked-out branch, and Generate/Accept refuse while the folder has uncommitted tracked changes. Use `--copy`
 to work on a copy in the workspace. Ask the user before importing in place a repo they did not name.
 
+**Small, precise change (preferred for tweaks)**: `generate <slug> <id> --request "<the change>"` on the
+smallest node that covers it. Claude makes just that change and proposes the card's new text
+(`proposed text for ...` in the output). Review as below; `accept` saves the proposed text, or
+`accept <slug> <run_id> --spec <id> <file>` saves your edited version. The UI has the same "Request a change"
+box on every card.
+
 **Change an app (the main loop)**
 1. Find the nodes: `show`, or `search <slug> "<what the user wants>"`.
 2. Edit the text: `edit <slug> <id> --spec-file /path/spec.txt` (write long specs to a scratch file first),

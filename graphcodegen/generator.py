@@ -48,6 +48,16 @@ GEN_SCHEMA = {
             },
         },
         "summary": {"type": "string"},
+        "spec_updates": {
+            "type": "array",
+            "description": "with a change request: the full new spec of each node in scope that should now describe it; else []",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "spec": {"type": "string"}},
+                "required": ["id", "spec"],
+                "additionalProperties": False,
+            },
+        },
         "blocked_by": {
             "type": "array",
             "description": "nodes outside scope whose code causes failures you could not fix in scope",
@@ -59,7 +69,7 @@ GEN_SCHEMA = {
             },
         },
     },
-    "required": ["nodes", "summary", "blocked_by"],
+    "required": ["nodes", "summary", "spec_updates", "blocked_by"],
     "additionalProperties": False,
 }
 
@@ -101,6 +111,12 @@ class Run(BaseModel):
     base: str = "main"
     # Out-of-scope nodes the generator says cause failures it cannot fix in scope.
     blocked_by: list[dict] = Field(default_factory=list)
+    # A one-off change asked for this run ("Request a change"), and the node specs rewritten to describe it:
+    # [{id, title, old, spec}]. Accept saves them, so the cards keep matching the code.
+    request: str = ""
+    spec_updates: list[dict] = Field(default_factory=list)
+    # Nodes whose proposed spec was not saved because their text was edited while the run waited.
+    spec_skipped: list[str] = Field(default_factory=list)
 
     @property
     def branch(self) -> str:
@@ -152,7 +168,7 @@ class Generator:
 
     # ---- lifecycle --------------------------------------------------------------------
 
-    def start(self, project: Project, node_id: str, *, background: bool = True) -> Run:
+    def start(self, project: Project, node_id: str, *, request: str = "", background: bool = True) -> Run:
         with project.lock:
             active = self.active_run(project)
             if active:
@@ -169,6 +185,7 @@ class Generator:
                 spec_hashes={n.id: n.spec_hash() for n in scope_nodes},
                 hand_edited=node_changes(project, graph),
                 base=git(project.app_dir, "rev-parse", project.branch).strip(),
+                request=request.strip(),
             )
             self._save(project, run)
 
@@ -214,6 +231,14 @@ class Generator:
             files = sorted(set(old.get("files", [])) | set(item.get("files", [])))
             merged[nid] = {**old, **item, "files": files}
         run.result_nodes = list(merged.values())
+        if run.request:
+            updates = {}
+            for u in result.get("spec_updates", []) or []:
+                if isinstance(u, dict) and u.get("id") in run.scope and str(u.get("spec", "")).strip():
+                    n = idx[u["id"]]
+                    updates[n.id] = {"id": n.id, "title": n.title, "old": n.spec, "spec": str(u["spec"]).strip()}
+            if updates:  # a fix pass that reports none keeps the first pass's proposals
+                run.spec_updates = list(updates.values())
         run.check_errors = check_python(worktree, run.files)
         self._run_tests(project, run)
         run.status = "review"
@@ -308,7 +333,8 @@ class Generator:
         else:
             work()
 
-    def accept(self, project: Project, run_id: str) -> Run:
+    def accept(self, project: Project, run_id: str, specs: dict[str, str] | None = None) -> Run:
+        """Merge the run. ``specs`` (node id -> text) overrides the proposed spec updates, as edited in review."""
         with project.lock:
             run = self.get_run(project, run_id)
             if run.status != "review" or run.testing:
@@ -353,6 +379,7 @@ class Generator:
                     node = graph.get(nid)
                     node.generated_from = spec_hash
                     node.failed = False
+            self._apply_spec_updates(graph, run, specs or {})
             project.save(graph)
             if has_manifest(project):
                 # The accepted files now match their nodes' text (deleted ones drop out of the manifest).
@@ -362,6 +389,23 @@ class Generator:
             _cleanup(project, run)
             self._save(project, run)
             return run
+
+    @staticmethod
+    def _apply_spec_updates(graph: Graph, run: Run, edited: dict[str, str]) -> None:
+        """Save the specs rewritten for a change request; the code was generated from them, so the nodes stay
+        'generated'. A node whose text changed while the run waited keeps the newer text and turns stale."""
+        run.spec_skipped = []
+        for u in run.spec_updates:
+            if not graph.has(u["id"]):
+                continue
+            node = graph.get(u["id"])
+            text = str(edited.get(u["id"], u["spec"])).strip()
+            if node.spec_hash() != run.spec_hashes.get(node.id):
+                run.spec_skipped.append(node.id)
+                continue
+            if text:
+                node.spec = text
+                node.generated_from = node.spec_hash()
 
     def reject(self, project: Project, run_id: str) -> Run:
         with project.lock:
@@ -437,6 +481,22 @@ def build_prompt(graph: Graph, run: Run) -> str:
             "change those files only where the spec requires it, and say in the summary which hand-edited files "
             "you changed and why.\n"
         )
+    request_note = ""
+    if run.request:
+        request_note = f"""
+CHANGE REQUEST from the reviewer for this run:
+<<<
+{run.request}
+>>>
+Make exactly this change, in the code of the node(s) in scope it concerns, and keep all other behaviour as it is
+(the specs of nodes not marked stale already match the current code). Then, in spec_updates, give the full new spec of each node in
+scope whose text should now describe the change (usually one: the deepest node whose code you changed). Keep
+that spec's existing wording and add or adjust only the sentence(s) the change needs, in the same plain style.
+"""
+    spec_updates_line = (
+        "Give spec_updates as described in the change request above." if run.request
+        else "There is no change request: spec_updates is []."
+    )
     stale_note = ""
     if any(idx[i].status() == "stale" for i in run.scope):
         stale_note = (
@@ -460,7 +520,7 @@ Parent chain of the node in scope:
 NODE IN SCOPE: {target_node.id} ({target_node.title}) and its subnodes:
 {chr(10).join(scope_lines)}
 SCOPE_IDS: {", ".join(run.scope)}
-{stale_note}{hand_note}
+{request_note}{stale_note}{hand_note}
 Nodes outside scope that the scope uses (read their files if you need details; do not change them):
 {chr(10).join(external) or "- none"}
 
@@ -481,6 +541,7 @@ When done, report for EACH node id in SCOPE_IDS: the files (relative paths) that
 contract: the functions, classes, endpoints and data types other nodes may rely on, in a few lines.
 Also give a 1-3 sentence summary of what changed. In blocked_by, list nodes outside scope whose code
 causes test failures you could not fix without changing their files (id and a short reason); else [].
+{spec_updates_line}
 """
 
 

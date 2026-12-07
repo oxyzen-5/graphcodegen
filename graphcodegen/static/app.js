@@ -589,7 +589,34 @@ function focusPanel(node) {
     el("div", { class: "row" }, pill, below, el("span", { class: "spacer" }), saving),
     title, spec, links, hand,
     el("div", { class: "row" }, gen, plan, replan, exportBtn),
+    changeRequestBox(node),
     where, owns, contract, source);
+}
+
+// "Request a change": a one-off, precise change generated for this node and its subnodes. Claude also
+// rewrites the card text to describe it, and Accept saves that text, so the card keeps matching the code.
+function changeRequestBox(node) {
+  const key = `graphcodegen.request.${state.slug}.${node.id}`;
+  const text = el("textarea", {
+    rows: "2", value: loadPref(key) || "", "aria-label": `Request a change to ${node.title}`,
+    placeholder: "Describe one change, e.g. “Show the usage hint bottom-left in yellow for 15 s, then fade it out.”",
+  });
+  const go_ = el("button", { class: "primary" }, "Generate this change");
+  const sync = () => { go_.disabled = !text.value.trim(); savePref(key, text.value.trim() ? text.value : null); };
+  text.addEventListener("input", sync);
+  go_.addEventListener("click", async () => {
+    if (!text.value.trim()) return;
+    go_.disabled = true;
+    if (await generate(node, text.value.trim())) { text.value = ""; savePref(key, null); }
+    sync();
+  });
+  submitOnCtrlEnter(go_, text);
+  sync();
+  return el("details", { class: "change-request", open: !!text.value.trim() || null },
+    el("summary", {}, "✎ Request a change"),
+    el("p", { class: "meta" }, `For small, precise changes. Claude changes the code of ${node.title}${node.children.length ? " or its subnodes" : ""}, then updates the card text to describe it; you review both before accepting.`),
+    text,
+    el("div", { class: "row" }, go_, el("span", { class: "meta" }, "Ctrl+Enter")));
 }
 
 // Where the app's code is saved on disk, with a copy button.
@@ -1053,12 +1080,15 @@ async function replanApp(imported) {
 
 // ---------- generation runs ----------
 
-async function generate(node) {
+async function generate(node, request) {
   try {
-    const run = await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/nodes/${encodeURIComponent(node.id)}/generate`);
+    const run = await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/nodes/${encodeURIComponent(node.id)}/generate`,
+      request ? { request } : undefined);
     showRun(run);
+    return true;
   } catch (err) {
     toast(err.message);
+    return false;
   }
 }
 
@@ -1125,8 +1155,13 @@ function renderRun(run) {
     parts.push(prog);
     setTimeout(() => (prog.scrollTop = prog.scrollHeight), 0);
   }
+  if (run.request) parts.push(el("div", { class: "run-request" }, el("strong", {}, "Change requested"), el("div", {}, run.request)));
   if (run.error) parts.push(el("div", { class: "error" }, `Failed: ${run.error}`));
   if (run.summary) parts.push(el("p", {}, run.summary));
+  if (run.request && run.status === "review") parts.push(specUpdatesView(run));
+  if (run.spec_skipped && run.spec_skipped.length) {
+    parts.push(el("div", { class: "warn" }, `Card text kept as you edited it during review (${run.spec_skipped.map((id) => (state.byId[id] || {}).title || id).join(", ")}); it now shows as stale.`));
+  }
   if (run.out_of_scope.length) {
     parts.push(el("div", { class: "warn" }, `Touches files owned by other nodes: ${run.out_of_scope.join(", ")}`));
   }
@@ -1165,6 +1200,24 @@ function renderRun(run) {
       el("button", { onclick: hideRunPanel }, "Close")));
   }
   panel.replaceChildren(...parts);
+}
+
+// Card text Claude proposes for the change request, editable before Accept saves it.
+// Edits live in state.specEdits so the panel can re-render (tests finishing) without losing them.
+function specUpdatesView(run) {
+  if (!run.spec_updates || !run.spec_updates.length) {
+    return el("div", { class: "warn" }, "Claude proposed no card text for this change. After accepting, add a sentence to the card yourself so it keeps describing the code.");
+  }
+  const edits = (state.specEdits = state.specEdits && state.specEdits.run === run.id ? state.specEdits : { run: run.id, specs: {} });
+  return el("div", { class: "spec-updates" },
+    el("strong", {}, "Card text after accept"),
+    el("div", { class: "meta" }, "Saved to the card when you accept. Edit it here if you like."),
+    ...run.spec_updates.map((u) => {
+      const box = el("textarea", { rows: "5", value: u.id in edits.specs ? edits.specs[u.id] : u.spec, "aria-label": `New text for ${u.title}` });
+      box.addEventListener("input", () => { edits.specs[u.id] = box.value; });
+      return el("label", {}, el("span", { class: "meta" }, u.title), box,
+        el("details", { class: "meta" }, el("summary", {}, "Previous text"), el("div", { class: "old-spec" }, u.old)));
+    }));
 }
 
 function testsView(run) {
@@ -1209,7 +1262,9 @@ async function rejectAndGenerate(run, nodeId) {
 
 async function decide(run, action) {
   try {
-    const res = await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/runs/${encodeURIComponent(run.id)}/${action}`);
+    const specs = action === "accept" && state.specEdits && state.specEdits.run === run.id ? state.specEdits.specs : null;
+    const res = await api("POST", `/api/projects/${encodeURIComponent(state.slug)}/runs/${encodeURIComponent(run.id)}/${action}`,
+      specs && Object.keys(specs).length ? { specs } : undefined);
     if (action === "fix" || action === "retest") return showRun(res);
     toast(action === "accept" ? `Code saved in ${state.graph.code_dir}` : "Changes discarded.");
     renderRun({ ...run, ...res, diff: "" });
