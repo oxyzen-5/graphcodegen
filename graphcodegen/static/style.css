@@ -156,7 +156,6 @@ a.button:hover { border-color: var(--accent); }
 
 /* canvas */
 .cv-toolbar { margin-bottom: 8px; }
-.cv-hint { font-size: 12px; }
 .cv-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 svg.cv { display: block; width: 100%; height: 62vh; min-height: 320px; cursor: grab; touch-action: none; user-select: none; }
 svg.cv.panning { cursor: grabbing; }
@@ -207,7 +206,7 @@ svg.cv.panning { cursor: grabbing; }
 .cv-checks li.error::marker { color: var(--failed); }
 .cv-checks li a { color: var(--ink); }
 .cv-checks li a:hover { color: var(--accent); }
-@media (max-width: 900px) { .cv-below { grid-template-columns: 1fr; } .cv-hint { display: none; } }
+@media (max-width: 900px) { .cv-below { grid-template-columns: 1fr; } }
 
 /* hand edits */
 .hand { font-size: 12px; color: var(--hunk); }
@@ -374,3 +373,12 @@ body.cv-fs .toast { z-index: 40; }
 /* Stay clear of the review button pinned to the window's bottom-right when the canvas reaches that corner. */
 body:has(#runpill:not([hidden])):is(.cv-maximized, .cv-fs) .cv-corner { bottom: 64px; }
 .cards-foot { margin-top: 16px; }
+
+/* Usage hint: bottom-left of the canvas for 15 s after a page load, then it fades (see usageHint). */
+.cv-usage { position: absolute; left: 10px; bottom: 10px; z-index: 2; pointer-events: none; font-size: 12.5px; font-weight: 600;
+  color: var(--stale); background: color-mix(in srgb, var(--stale) 16%, var(--panel)); border: 1px solid var(--stale);
+  border-radius: 8px; padding: 5px 10px; opacity: 1; transition: opacity 1s ease; }
+.cv-usage.fade { opacity: 0; }
+/* Maximized or full screen, the selected node's card sits bottom-left: put the hint beside it. */
+.cv-stage.max .cv-usage, body.cv-fs .cv-usage { left: calc(min(280px, 40%) + 20px); }
+.cv-stage.max .cv-info.editing ~ .cv-usage, body.cv-fs .cv-info.editing ~ .cv-usage { left: calc(min(440px, 55%) + 20px); }

@@ -194,8 +194,7 @@ function renderCanvas() {
     el("span", { class: "spacer" }),
     el("button", { onclick: copyMermaid, title: "Copy the graph as a Mermaid flowchart" }, "Copy Mermaid"),
     el("a", { class: "button", href: `/api/projects/${encodeURIComponent(state.slug)}/export/mermaid`, download: `${state.slug}.mmd` }, "Download .mmd"),
-    el("button", { onclick: openExport, title: "Save the code and the graph to a folder or a .zip" }, "Export…"),
-    el("span", { class: "muted cv-hint" }, "Drag to pan · wheel to zoom · double-click opens cards"));
+    el("button", { onclick: openExport, title: "Save the code and the graph to a folder or a .zip" }, "Export…"));
 
   const legend = el("div", { class: "row cv-legend meta" },
     ...["draft", "generated", "stale", "failed"].map((s) => el("span", { class: `pill ${s}` }, s)),
@@ -229,7 +228,7 @@ function renderCanvas() {
   } else stage.style.removeProperty("--banner-h");
   stage.classList.toggle("max", !!cs.max);
   document.body.classList.toggle("cv-maximized", !!cs.max);
-  stage.replaceChildren(toolbar, el("div", { class: "cv-wrap" }, board, infoCard(node), cornerControls(cs)));
+  stage.replaceChildren(toolbar, el("div", { class: "cv-wrap" }, board, infoCard(node), cornerControls(cs), usageHint()));
   main.append(legend, el("div", { class: "cv-below" }, inspector, checksPanel));
   cs.refit = fit;
   // The top bar is hidden in full screen, so the search box moves into the toolbar there.
@@ -348,6 +347,24 @@ function fitView(board, pos, cs, apply) {
   cs.x = (r.width - w * cs.k) / 2;
   cs.y = (r.height - h * cs.k) / 2;
   apply();
+}
+
+// ---------- usage hint ----------
+
+// After a page load the canvas shows how to use it for 15 seconds, then the hint fades away.
+// The canvas re-renders often, so the hint is rebuilt with whatever time is left, not restarted.
+const HINT_MS = 15000;
+const HINT_FADE_MS = 1000;
+let hintStart = null;
+
+function usageHint() {
+  if (hintStart === null) hintStart = Date.now();
+  const left = HINT_MS - (Date.now() - hintStart);
+  if (left <= 0) return null;
+  const hint = el("div", { class: "cv-usage", role: "note" }, "Drag to pan · wheel to zoom · double-click opens cards");
+  setTimeout(() => hint.classList.add("fade"), Math.max(0, left - HINT_FADE_MS));
+  setTimeout(() => hint.remove(), left);
+  return hint;
 }
 
 // ---------- maximize / full screen ----------
