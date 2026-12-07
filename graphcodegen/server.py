@@ -167,7 +167,20 @@ def create_app(
         out = []
         for m in workspace.list_projects():
             project = workspace.project(m.slug)
-            out.append({**m.model_dump(), "in_place": project.in_place, "code_dir": str(project.app_dir)})
+            # Summary for the home page: how many nodes are in each status, when the graph last changed,
+            # and whether a generation is running or waiting for review.
+            counts = {"draft": 0, "generated": 0, "stale": 0, "failed": 0}
+            try:
+                for n in project.load().nodes:
+                    counts[n.status()] += 1
+                updated = project.graph_path.stat().st_mtime
+            except (OSError, ValueError):
+                updated = None
+            active = generator.active_run(project)
+            out.append({**m.model_dump(), "in_place": project.in_place, "code_dir": str(project.app_dir),
+                        "counts": counts, "nodes": sum(counts.values()), "updated": updated,
+                        "run": active.status if active else None})
+        out.sort(key=lambda p: p["updated"] or 0, reverse=True)
         return out
 
     @app.delete("/api/projects/{slug}")

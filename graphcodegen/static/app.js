@@ -144,22 +144,66 @@ function renderViewSwitch() {
 
 // ---------- home ----------
 
-async function renderHome() {
-  state.slug = null;
-  renderViewSwitch();
-  stopRunPoll();
-  hideRunPanel();
-  document.getElementById("crumbs").replaceChildren();
-  const main = document.getElementById("main");
+const EXAMPLES = [
+  { name: "TaskFlow", desc: "A team to-do app with projects, due dates, assignees and email reminders for overdue tasks." },
+  { name: "Bookmarks", desc: "Save, tag and search web bookmarks; import from a browser HTML export; share a public list by link." },
+  { name: "Inventory", desc: "Track stock for a small shop: products, suppliers, stock movements and a low-stock alert list." },
+  { name: "Recipes", desc: "Store recipes with ingredients and steps, scale servings, and build a weekly shopping list." },
+];
 
+// A name suggested from the first two meaningful words of the description.
+function suggestName(text) {
+  const words = text.replace(/[^\p{L}\p{N}\s-]/gu, " ").split(/\s+/).filter((w) => w && !SEARCH_STOP.has(w.toLowerCase()));
+  return words.slice(0, 2).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+}
+
+function folderName(path) {
+  const base = path.trim().replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "";
+  return base.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function timeAgo(seconds) {
+  if (!seconds) return "";
+  const d = Date.now() / 1000 - seconds;
+  if (d < 60) return "just now";
+  if (d < 3600) return `${Math.floor(d / 60)} min ago`;
+  if (d < 86400) return `${Math.floor(d / 3600)} h ago`;
+  if (d < 86400 * 30) return `${Math.floor(d / 86400)} d ago`;
+  return new Date(seconds * 1000).toLocaleDateString();
+}
+
+// Ctrl/Cmd+Enter in any field of a form presses its main button.
+function submitOnCtrlEnter(button, ...fields) {
+  for (const f of fields) f.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !button.disabled) { e.preventDefault(); button.click(); }
+  });
+}
+
+function newAppForm() {
   const name = el("input", { placeholder: "App name, e.g. TaskFlow", maxlength: "80" });
   const desc = el("textarea", {
-    rows: "4",
-    placeholder: "Describe the app, e.g. A team to-do app with projects, due dates and email reminders.",
+    rows: "5",
+    placeholder: "Describe the app in a sentence or two: who uses it, what they can do, anything it must connect to.",
   });
+  let nameTouched = false;
+  name.addEventListener("input", () => { nameTouched = name.value.trim() !== ""; });
+  const count = el("span", { class: "meta" });
+  const refresh = () => {
+    const words = desc.value.trim() ? desc.value.trim().split(/\s+/).length : 0;
+    count.textContent = words ? `${words} word${words === 1 ? "" : "s"}${words < 8 ? " · a little more detail gives a better plan" : ""}` : "";
+    if (!nameTouched) name.value = suggestName(desc.value);
+  };
+  desc.addEventListener("input", refresh);
+
+  const examples = el("div", { class: "examples" }, el("span", { class: "meta" }, "Try an example:"),
+    EXAMPLES.map((ex) => el("button", { type: "button", class: "chip-btn", title: ex.desc, onclick: () => {
+      desc.value = ex.desc; name.value = ex.name; nameTouched = true; refresh(); desc.focus();
+    } }, ex.name)));
+
   const create = el("button", { class: "primary" }, "Create graph");
   create.addEventListener("click", async () => {
-    if (!name.value.trim() || !desc.value.trim()) return toast("Give the app a name and a description.");
+    if (!desc.value.trim()) { desc.focus(); return toast("Describe what the app should do first."); }
+    if (!name.value.trim()) name.value = suggestName(desc.value) || "My app";
     create.disabled = true;
     try {
       const res = await api("POST", "/api/projects", { name: name.value, description: desc.value });
@@ -168,17 +212,39 @@ async function renderHome() {
     } catch (err) {
       toast(`Planning failed: ${err.message}`);
       create.disabled = false;
-      // Keep what was typed when the form is still on screen (the request failed before the busy view).
       if (!document.body.contains(create)) renderHome();
     }
   });
+  submitOnCtrlEnter(create, name, desc);
+  setTimeout(() => desc.focus(), 0);
 
+  return el("div", { class: "newapp" },
+    el("label", {}, "What should it do?", desc),
+    examples,
+    el("label", {}, el("span", {}, "Name ", el("span", { class: "meta" }, "(suggested from the description; change it if you like)")), name),
+    el("div", { class: "row" }, create, el("span", { class: "meta" }, "Ctrl+Enter"), el("span", { class: "spacer" }), count));
+}
+
+function importForm() {
+  const impPath = el("input", { placeholder: "Folder on this computer, e.g. ~/code/billing", spellcheck: "false" });
   const impName = el("input", { placeholder: "Name, e.g. Billing service", maxlength: "80" });
-  const impPath = el("input", { placeholder: "Folder on this computer, e.g. ~/code/billing" });
+  let nameTouched = false;
+  impName.addEventListener("input", () => { nameTouched = impName.value.trim() !== ""; });
+  impPath.addEventListener("input", () => { if (!nameTouched) impName.value = folderName(impPath.value); });
   const impCopy = el("input", { type: "checkbox" });
-  const imp = el("button", {}, "Import code");
+  const where = el("p", { class: "meta" });
+  const explain = () => {
+    where.textContent = impCopy.checked
+      ? "GraphCodeGen copies the code into its workspace and works there; your folder only gets graphcodegen_summary/."
+      : "GraphCodeGen works in the folder itself: accepted diffs are committed to its current git branch. The graph is saved in graphcodegen_summary/, so importing it again is instant.";
+  };
+  impCopy.addEventListener("change", explain);
+  explain();
+
+  const imp = el("button", { class: "primary" }, "Import code");
   imp.addEventListener("click", async () => {
-    if (!impName.value.trim() || !impPath.value.trim()) return toast("Give the code a name and its folder.");
+    if (!impPath.value.trim()) { impPath.focus(); return toast("Give the folder that holds the code."); }
+    if (!impName.value.trim()) impName.value = folderName(impPath.value) || "Imported app";
     imp.disabled = true;
     try {
       const res = await api("POST", "/api/projects/import", { name: impName.value, path: impPath.value, work_on_copy: impCopy.checked });
@@ -192,44 +258,136 @@ async function renderHome() {
       if (!document.body.contains(imp)) renderHome();
     }
   });
+  submitOnCtrlEnter(imp, impPath, impName);
+  setTimeout(() => impPath.focus(), 0);
 
-  main.replaceChildren(
-    el("h1", {}, "New app"),
-    el("div", { class: "panel newapp" },
-      el("label", {}, "Name", name),
-      el("label", {}, "What should it do?", desc),
-      el("div", { class: "row" }, create,
-        el("span", { class: "muted" }, "Claude Code plans a first graph of nodes; you edit their text and generate."))),
-    el("h2", {}, "Or import existing code"),
-    el("div", { class: "panel newapp" },
-      el("label", {}, "Name", impName),
-      el("label", {}, "Folder", impPath),
-      el("label", { class: "check" }, impCopy, "Work on a copy instead (your folder only gets the graph summary)"),
-      el("div", { class: "row" }, imp,
-        el("span", { class: "muted" }, "GraphCodeGen works in the folder itself: accepted diffs are committed to its current git branch, and the graph is saved in graphcodegen_summary/ so the next import is instant."))),
-    el("h2", {}, "Your apps"),
-    el("div", { class: "projects", id: "projects" }, el("span", { class: "muted" }, "Loading…"))
-  );
+  return el("div", { class: "newapp" },
+    el("label", {}, "Folder", impPath),
+    el("label", {}, "Name", impName),
+    el("label", { class: "check" }, impCopy, "Work on a copy instead"),
+    where,
+    el("div", { class: "row" }, imp, el("span", { class: "meta" }, "Ctrl+Enter")));
+}
+
+function startPanel() {
+  const body = el("div", {});
+  const tabs = el("div", { class: "tabs", role: "tablist" });
+  const show = (which) => {
+    savePref("graphcodegen.startTab", which);
+    for (const b of tabs.children) {
+      const on = b.dataset.tab === which;
+      b.setAttribute("aria-selected", String(on));
+      b.classList.toggle("on", on);
+    }
+    body.replaceChildren(which === "import" ? importForm() : newAppForm());
+  };
+  const tab = (id, label) => el("button", { role: "tab", "data-tab": id, onclick: () => show(id) }, label);
+  tabs.append(tab("new", "✨ Describe a new app"), tab("import", "📁 Import existing code"));
+  show(loadPref("graphcodegen.startTab") === "import" ? "import" : "new");
+  return el("section", { class: "panel start" }, tabs, body);
+}
+
+const STATUS_ORDER = ["generated", "stale", "failed", "draft"];
+
+function statusBar(p) {
+  if (!p.nodes) return el("div", { class: "meta" }, "No nodes yet");
+  const title = STATUS_ORDER.filter((s) => p.counts[s]).map((s) => `${p.counts[s]} ${s}`).join(", ");
+  return el("div", { class: "statusline", title },
+    el("div", { class: "statusbar", "aria-hidden": "true" },
+      STATUS_ORDER.filter((s) => p.counts[s]).map((s) => el("span", { class: `seg ${s}`, style: `flex:${p.counts[s]}` }))),
+    el("span", { class: "meta" }, `${p.nodes} node${p.nodes === 1 ? "" : "s"} · ${title}`));
+}
+
+// The next step an app needs, as a short hint on its row.
+function nextStep(p) {
+  if (p.run === "review") return { text: "Run waiting for review", cls: "warn" };
+  if (p.run === "running") return { text: "Generating…", cls: "busy" };
+  if (p.counts && p.counts.failed) return { text: "Has failed nodes", cls: "bad" };
+  if (p.counts && p.counts.stale) return { text: "Text changed: generate to update", cls: "warn" };
+  if (p.nodes && p.counts.draft === p.nodes) return { text: "Ready to generate", cls: "" };
+  return null;
+}
+
+function projectRow(p) {
+  const open = (view) => `#/p/${encodeURIComponent(p.slug)}/app${view === "cards" ? "/cards" : ""}`;
+  const hint = nextStep(p);
+  return el("div", { class: "project-row", "data-search": `${p.name} ${p.description}`.toLowerCase() },
+    el("a", { class: "project-main", href: open("canvas") },
+      el("div", { class: "row" },
+        el("strong", {}, p.name),
+        p.imported_from ? el("span", { class: "chip imported", title: p.code_dir }, p.in_place ? "in place" : "imported copy") : null,
+        hint ? el("span", { class: `hint ${hint.cls}` }, hint.text) : null,
+        el("span", { class: "spacer" }),
+        el("span", { class: "meta", title: p.updated ? new Date(p.updated * 1000).toLocaleString() : "" }, timeAgo(p.updated))),
+      el("div", { class: "muted desc" }, p.description),
+      statusBar(p)),
+    el("div", { class: "project-actions" },
+      el("a", { class: "btnlike", href: open("cards"), title: "Open as cards" }, "Cards"),
+      el("button", { class: "remove", title: `Remove ${p.name} from this list (the code is kept)`,
+        "aria-label": `Remove ${p.name} from the list`, onclick: () => removeProject(p) }, "✕")));
+}
+
+async function renderHome() {
+  state.slug = null;
+  renderViewSwitch();
+  stopRunPoll();
+  hideRunPanel();
+  document.getElementById("crumbs").replaceChildren();
+  const main = document.getElementById("main");
+
+  const steps = el("ol", { class: "steps" },
+    el("li", {}, el("strong", {}, "Describe"), el("span", {}, "Say what the app does, or point at existing code.")),
+    el("li", {}, el("strong", {}, "Shape the cards"), el("span", {}, "Claude plans a graph of plain-language nodes. Edit their text.")),
+    el("li", {}, el("strong", {}, "Generate & review"), el("span", {}, "Generate a node, read the diff and tests, then accept.")));
+
+  const list = el("div", { class: "projects", id: "projects" }, el("span", { class: "muted" }, "Loading…"));
+  const filter = el("input", { type: "search", class: "filter", placeholder: "Filter apps  ( / )", "aria-label": "Filter apps", hidden: true });
+  const empty = el("p", { class: "muted", hidden: true }, "No app matches.");
+  filter.addEventListener("input", () => {
+    const q = filter.value.trim().toLowerCase();
+    let shown = 0;
+    for (const row of list.querySelectorAll(".project-row")) {
+      const hit = !q || row.dataset.search.includes(q);
+      row.hidden = !hit;
+      shown += hit;
+    }
+    empty.hidden = shown > 0;
+  });
+  filter.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { const first = list.querySelector(".project-row:not([hidden]) a"); if (first) first.click(); }
+    if (e.key === "Escape") { filter.value = ""; filter.dispatchEvent(new Event("input")); filter.blur(); }
+  });
+  const appsHead = el("div", { class: "row apps-head" }, el("h2", {}, "Your apps"), el("span", { class: "spacer" }), filter);
+  const apps = el("section", { class: "apps" }, appsHead, list, empty);
+
+  const home = el("div", { class: "home" },
+    el("div", { class: "hero" }, el("h1", {}, "Build apps by editing plain-language cards"), steps),
+    el("div", { class: "home-grid" }, startPanel(), apps));
+  main.replaceChildren(home);
 
   try {
     const projects = await api("GET", "/api/projects");
-    const list = document.getElementById("projects");
-    if (!list) return;
+    if (!document.body.contains(list)) return;
+    home.classList.toggle("has-apps", projects.length > 0);
+    filter.hidden = projects.length < 4;
     list.replaceChildren(
       ...(projects.length
-        ? projects.map((p) =>
-            el("div", { class: "project-row" },
-              el("a", { href: `#/p/${encodeURIComponent(p.slug)}/app` },
-                el("strong", {}, p.name), p.imported_from ? el("span", { class: "chip imported" }, "imported") : null,
-                el("div", { class: "muted" }, p.description)),
-              el("button", { class: "remove", title: `Remove ${p.name} from this list (the code is kept)`,
-                "aria-label": `Remove ${p.name} from the list`, onclick: () => removeProject(p) }, "✕")))
-        : [el("span", { class: "muted" }, "No apps yet.")])
+        ? projects.map(projectRow)
+        : [el("div", { class: "empty-apps" },
+            el("p", {}, "No apps yet."),
+            el("p", { class: "muted" }, "Describe one on the left, or pick an example to see how a plan looks."))])
     );
   } catch (err) {
     toast(err.message);
   }
 }
+
+// "/" jumps to the app filter on the home page.
+document.addEventListener("keydown", (e) => {
+  if (state.slug || e.key !== "/" || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;
+  const f = document.querySelector(".apps .filter");
+  if (f && !f.hidden) { e.preventDefault(); f.focus(); }
+});
 
 // Remove an app from the list. Its code is never deleted.
 async function removeProject(p) {
