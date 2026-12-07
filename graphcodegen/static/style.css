@@ -348,7 +348,6 @@ body.cv-fs .toast { z-index: 40; }
 .empty-apps p { margin: 4px 0; }
 /* Caution yellow: a choice worth a second look, not an error. */
 .newapp label.copy-opt { border: 1px solid var(--stale); border-radius: 8px; padding: 8px 10px; color: var(--stale); background: color-mix(in srgb, var(--stale) 14%, transparent); font-weight: 600; cursor: pointer; }
-.newapp label.copy-opt::before { content: "⚠"; }
 .newapp label.copy-opt input { accent-color: var(--stale); }
 .pathrow { display: flex; gap: 6px; }
 .pathrow input { flex: 1; }

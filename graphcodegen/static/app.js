@@ -269,7 +269,7 @@ function importForm() {
         impPath.focus();
       }) }, "📂 Browse…"))),
     el("label", {}, "Name", impName),
-    el("label", { class: "check copy-opt" }, impCopy, "Work on a copy instead"),
+    el("label", { class: "check copy-opt" }, impCopy, el("span", { "aria-hidden": "true" }, "⚠"), "Work on a copy instead"),
     where,
     el("div", { class: "row" }, imp, el("span", { class: "meta" }, "Ctrl+Enter")));
 }
